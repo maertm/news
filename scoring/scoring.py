@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ai.schemas import FindingDraft
+from research.planner import RECENCY_HALF_LIFE_HOURS
 from research.sources import Source
 from utils.config import Topic
 from utils.helpers import headline_similarity, parse_date
@@ -53,8 +54,12 @@ class RankedFinding:
         return "High" if self.total >= 80 else "Medium" if self.total >= 65 else "Low"
 
 
-def recency_score(category: str, published: datetime | None, event: datetime | None, now: datetime) -> float:
-    """Gradual decay: full marks for 24 hours, then halving every 72 hours.
+def recency_score(
+    category: str, published: datetime | None, event: datetime | None, now: datetime,
+    half_life_hours: float = 72.0,
+) -> float:
+    """Gradual decay: full marks for 24 hours, then halving every `half_life_hours`
+    (72 for weekly topics, longer for monthly ones).
     For upcoming events: full marks within 7 days, then halving every 30 days."""
     if category == "upcoming":
         if event is None:
@@ -66,7 +71,7 @@ def recency_score(category: str, published: datetime | None, event: datetime | N
     if published is None:
         return 40.0
     age_hours = max(0.0, (now - published).total_seconds() / 3600)
-    return 100.0 if age_hours <= 24 else 100.0 * 0.5 ** ((age_hours - 24) / 72)
+    return 100.0 if age_hours <= 24 else 100.0 * 0.5 ** ((age_hours - 24) / half_life_hours)
 
 
 def publisher_score(publishers: int) -> float:
@@ -107,7 +112,8 @@ def rank_findings(
         components = {
             "relevance": float(draft.scores.relevance),
             "significance": float(draft.scores.significance),
-            "recency": round(recency_score(draft.category, published, event, now), 1),
+            "recency": round(recency_score(draft.category, published, event, now,
+                                           RECENCY_HALF_LIFE_HOURS[topic.time_range]), 1),
             "trending": round(0.6 * publisher_score(publishers) + 0.4 * draft.scores.trending_evidence, 1),
         }
         weights = WEIGHTS[draft.category]

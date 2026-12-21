@@ -147,3 +147,18 @@ def test_preview_image_rejects_non_https(content):
     from research.extractor import preview_image
     html = f'<html><head><meta property="og:image" content="{content}"></head><body></body></html>'
     assert preview_image(html, "https://news.example/story") == ""
+
+
+# ------------------------------------------------------------ local topics
+
+def test_planner_uses_topic_window_and_index():
+    planned = plan_recent_searches(topic(time_range="month", search_topic="general"), 1)[0]
+    assert (planned.topic, planned.time_range) == ("general", "month")
+
+
+def test_monthly_topics_fade_more_slowly():
+    ten_days = NOW - timedelta(days=10)
+    weekly = recency_score("recent", ten_days, None, NOW, half_life_hours=72)
+    monthly = recency_score("recent", ten_days, None, NOW, half_life_hours=240)
+    assert weekly == pytest.approx(12.5, abs=0.1)    # 216 h past the first day = 3 half-lives of 72 h
+    assert monthly == pytest.approx(53.6, abs=0.1)   # 216 h = 0.9 of a 240 h half-life

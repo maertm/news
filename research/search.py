@@ -88,6 +88,9 @@ class TavilyClient:
         }
         if time_range:
             body["time_range"] = time_range
+        if topic != "news":
+            # The news index returns dates automatically; the others only on request.
+            body["include_published_date"] = True
         if include_domains:
             body["include_domains"] = include_domains
         if exclude_domains:

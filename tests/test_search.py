@@ -66,3 +66,16 @@ def test_http_error_does_not_leak_key():
 def test_missing_key_is_rejected():
     with pytest.raises(TavilyError):
         TavilyClient("")
+
+
+def test_general_index_requests_published_dates():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"query": "q", "results": []})
+
+    with client_with(handler) as tavily:
+        tavily.search("q", topic="general", time_range="month")
+    assert seen["body"]["include_published_date"] is True
+    assert seen["body"]["time_range"] == "month"

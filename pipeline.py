@@ -26,7 +26,7 @@ from ai.claude_cli import (
 from notify import discord_webhook
 from research.agent_reach import AgentReachClient, AgentReachError
 from research.extractor import extract_sources
-from research.planner import plan_recent_searches
+from research.planner import WINDOW_DAYS, plan_recent_searches
 from research.search import TavilyClient, TavilyError
 from research.sources import interleave, select_candidates
 from scoring.scoring import RankedFinding, rank_findings
@@ -109,7 +109,8 @@ def research_topic(
     # 5. Analyse with Claude.
     try:
         drafts, call_stats = analyse_topic(
-            claude, topic, sources, choice=config.claude.analysis, now=now, window_days=r.recent_days,
+            claude, topic, sources, choice=config.claude.analysis, now=now,
+            window_days=WINDOW_DAYS[topic.time_range],
         )
     except (ClaudeUsageLimitError, ClaudeCallBudgetError) as exc:
         raise StopRun(str(exc)) from exc

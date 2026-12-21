@@ -34,7 +34,6 @@ agent_reach:
 
 research:
   timezone: Australia/Sydney     # used for report dates
-  recent_days: 7                 # search window for recent news
   searches_per_topic: 3          # Tavily credits per topic per run (brief: max 5/day incl. follow-ups)
   results_per_query: 8
   max_sources: 12                # sources fetched and sent to Claude per topic

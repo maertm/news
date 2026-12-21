@@ -8,6 +8,8 @@
 # blocked_domains    never use these sites
 # max_findings       daily report size (fewer are posted if not enough qualify)
 # min_score          total score (0-100) a finding needs to be posted
+# time_range         search window: day, week (default) or month
+# search_topic       Tavily index: news (default) or general (also finds council/event pages)
 # searches           optional: Tavily searches per run for this topic (default 3, max 5)
 # max_sources        optional: sources fetched and sent to Claude (default 12)
 
@@ -110,3 +112,88 @@ topics:
     blocked_domains: [pinterest.com, quora.com, reddit.com, facebook.com, tiktok.com, youtube.com]
     max_findings: 5
     min_score: 55
+
+
+  - slug: st-albans-park
+    name: St Albans Park, Geelong
+    enabled: true
+    description: >
+      Local news and happenings in St Albans Park, a suburb of Geelong,
+      Victoria, Australia, and in its neighbouring suburbs (such as
+      Whittington, Newcomb, Moolap, Thomson and Breakwater) where St Albans
+      Park residents are affected. Counts:
+      COUNCIL AND PLANNING - City of Greater Geelong decisions, planning and
+      development applications, new housing estates, rezoning, rates and
+      council services affecting the area.
+      ROADS AND TRANSPORT - roadworks, closures, new crossings or traffic
+      changes, bus route changes, and serious crashes.
+      SAFETY - crime, police appeals and arrests, fires, floods, storms and
+      other emergencies in or near the suburb.
+      COMMUNITY - local events, markets, festivals, school news, sporting
+      club results and milestones, community groups, and parks, reserves and
+      playgrounds.
+      BUSINESS - shops, cafes and businesses opening, closing or changing, and
+      major local employers.
+      ENVIRONMENT AND SERVICES - water, power and NBN works or outages, and
+      environmental issues such as wetlands, pollution or tree removal.
+      Geelong-wide news counts only when it directly changes things for St
+      Albans Park residents (for example, council-wide rates or waste changes).
+      Community events are upcoming only when a source confirms the date.
+      Judge significance by how much it matters to people living in the
+      suburb, not against national news.
+      Not: St Albans in Melbourne's western suburbs (Brimbank, near Keilor
+      and Sunshine) or St Albans in England; real-estate listings or sale
+      results for single houses; business directory or review pages; and
+      Geelong-wide news with no local effect.
+    time_range: month
+    search_topic: general
+    searches: 4
+    max_sources: 12
+    search_queries:
+      - St Albans Park Geelong news
+      - St Albans Park Whittington Newcomb Geelong community
+      - City of Greater Geelong St Albans Park council planning roadworks
+      - St Albans Park Geelong police incident
+    keywords: [St Albans Park, Geelong, Whittington, Newcomb, Moolap]
+    exclusions:
+      - Hertfordshire
+      - Brimbank
+      - Keilor
+      - for lease
+      - for rent
+      - inspection times
+    preferred_domains:
+      - geelongadvertiser.com.au
+      - geelongindependent.com.au
+      - geelongaustralia.com.au      # City of Greater Geelong
+      - police.vic.gov.au
+      - abc.net.au
+      - theage.com.au
+      - 9news.com.au
+      - 7news.com.au
+      - bay939.com.au
+    blocked_domains:
+      # property listings and directories
+      - realestate.com.au
+      - domain.com.au
+      - homely.com.au
+      - realestateview.com.au
+      - onthehouse.com.au
+      - propertyvalue.com.au
+      - allhomes.com.au
+      - yellowpages.com.au
+      - localsearch.com.au
+      - truelocal.com.au
+      - hotfrog.com.au
+      - yelp.com.au
+      - tripadvisor.com.au
+      - tripadvisor.com
+      # social and forums
+      - facebook.com
+      - reddit.com
+      - tiktok.com
+      - youtube.com
+      - pinterest.com
+      - quora.com
+    max_findings: 5
+    min_score: 35

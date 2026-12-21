@@ -10,15 +10,22 @@ from dataclasses import dataclass
 
 from utils.config import Topic
 
+# Search window in days, and how fast recency scores fade (half-life in hours).
+WINDOW_DAYS = {"day": 1, "week": 7, "month": 30}
+RECENCY_HALF_LIFE_HOURS = {"day": 24.0, "week": 72.0, "month": 240.0}
+
 
 @dataclass(frozen=True)
 class PlannedSearch:
     query: str
-    topic: str = "news"          # Tavily topic
-    time_range: str = "week"     # recent news: last 7 days; recency scoring favours the last 72 hours
+    topic: str = "news"          # Tavily index: news or general
+    time_range: str = "week"
 
 
 def plan_recent_searches(topic: Topic, max_searches: int) -> list[PlannedSearch]:
     queries = topic.search_queries or [f"{topic.name} news", *topic.keywords]
     unique = list(dict.fromkeys(q.strip() for q in queries if q.strip()))
-    return [PlannedSearch(query=q) for q in unique[:max_searches]]
+    return [
+        PlannedSearch(query=q, topic=topic.search_topic, time_range=topic.time_range)
+        for q in unique[:max_searches]
+    ]

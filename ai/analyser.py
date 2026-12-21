@@ -21,7 +21,7 @@ Rules:
 - Mark rumours, predictions and unconfirmed claims speculative, and say so in the summary.
 - Mark findings that rest mainly on opinion or analysis pieces as opinion.
 - confidence: high = clear reporting, ideally from a primary or established source; medium = credible but limited detail; low = thin, snippet-only or unclear.
-- Score each factor from 0 to 100 independently. Be strict: routine news scores below 50 for significance.
+- Score each factor from 0 to 100 independently. Judge significance against the topic's own scope: national topics against national news, local topics by how much they affect local residents. Be strict: routine items score below 50 for significance.
 - Dates as YYYY-MM-DD, or null if unknown.
 - Write in Australian English. Be concise and neutral."""
 
@@ -50,7 +50,7 @@ def analyse_topic(
         f"Topic: {topic.name}\n"
         f"What counts: {topic.description.strip()}\n"
         f"Today (UTC): {now.date().isoformat()}\n"
-        f"Time window: published in the last {window_days} days, favouring the last 72 hours.\n"
+        f"Time window: published in the last {window_days} day(s), favouring the most recent.\n"
         f"Identify up to {topic.max_findings + 3} distinct developments from the sources on standard input, "
         "most important first."
     )

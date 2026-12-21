@@ -48,7 +48,6 @@ class AgentReachSettings(_Strict):
 
 class ResearchSettings(_Strict):
     timezone: str = "Australia/Sydney"
-    recent_days: int = 7
     searches_per_topic: int = 3
     results_per_query: int = 8
     max_sources: int = 12
@@ -92,6 +91,10 @@ class Topic(_Strict):
     blocked_domains: list[str] = Field(default_factory=list)
     max_findings: int = 5
     min_score: int = 55
+    # Search window and Tavily index. Local topics with little coverage
+    # suit "month" and "general" (which also finds council and event pages).
+    time_range: Literal["day", "week", "month"] = "week"
+    search_topic: Literal["news", "general"] = "news"
     # Optional per-topic overrides of the research settings in config.yaml.
     searches: int | None = Field(default=None, ge=1, le=5)      # brief: max 5 a day, follow-ups included
     max_sources: int | None = Field(default=None, ge=1, le=25)
