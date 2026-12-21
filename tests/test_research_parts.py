@@ -227,3 +227,34 @@ def test_summary_only_finding_is_downgraded_and_marked():
                            topic(), NOW, reported_headlines=[], repeat_similarity=0.85)
     assert ranked[0].confidence == "medium"
     assert ranked[0].notes == ["based on publisher summaries only", "paywalled"]
+
+
+# ------------------------------------------------------------- search focus
+
+def test_require_any_drops_results_that_dont_mention_the_area():
+    results = [
+        SearchResult(title="Roadworks in St Albans, Hertford", url="https://uk.example/a", content="UK"),
+        SearchResult(title="Crash closes road", url="https://geelongindy.example/st-albans-park-crash", content="x"),
+        SearchResult(title="Council news", url="https://c.example/b", content="City of Greater Geelong rates"),
+    ]
+    kept = select_candidates(results, topic(require_any=["St Albans Park", "Geelong"]),
+                             already_reported=set(), limit=10)
+    assert [s.title for s in kept] == ["Crash closes road", "Council news"]
+
+
+def test_tavily_receives_country_and_preferred_domains():
+    import httpx
+    from research.search import TavilyClient
+    sent = []
+
+    def handler(request):
+        sent.append(__import__("json").loads(request.content))
+        return httpx.Response(200, json={"results": [], "usage": {"credits": 1}})
+
+    client = TavilyClient("tvly-test")
+    client._client = httpx.Client(transport=httpx.MockTransport(handler))
+    client.search("q", topic="general", include_domains=["a.example"], include_domains_mode="prefer",
+                  country="australia")
+    client.search("q", topic="news", country="australia")
+    assert sent[0]["country"] == "australia" and sent[0]["include_domains_mode"] == "prefer"
+    assert "country" not in sent[1]   # Tavily rejects country outside general searches

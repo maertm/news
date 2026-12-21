@@ -25,7 +25,12 @@ def client(monkeypatch):
 
 
 def test_read_returns_page_text(client, monkeypatch):
-    fake = FakeRun("progress...\n" + json.dumps({"ok": True, "result": {"content": "Hello page"}}))
+    # The real shape of `agent-reach read` output (v1.6).
+    out = {"schema_version": 1, "ok": True, "channel": "web", "action": "read", "backend": "jina",
+           "items": [{"title": "A", "url": "https://example.com/a", "author": None,
+                      "published_at": None, "text": "Hello page", "raw": None}],
+           "meta": {"elapsed_ms": 900, "attempts": []}, "error": None}
+    fake = FakeRun("progress...\n" + json.dumps(out))
     monkeypatch.setattr(agent_reach.subprocess, "run", fake)
     assert client.read("https://example.com/a") == "Hello page"
     assert fake.calls[0][0][1:] == ["read", "https://example.com/a"]
@@ -41,6 +46,12 @@ def test_secrets_are_not_passed_to_agent_reach(client, monkeypatch):
     env = fake.calls[0][1]["env"]
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "TAVILY_API_KEY", "DISCORD_WEBHOOK_URL"):
         assert name not in env
+
+
+def test_read_with_no_text_returns_empty(client, monkeypatch):
+    out = {"ok": True, "items": [{"title": "A", "text": None}], "error": None}
+    monkeypatch.setattr(agent_reach.subprocess, "run", FakeRun(json.dumps(out)))
+    assert client.read("https://example.com/a") == ""
 
 
 def test_failure_hint_is_reported(client, monkeypatch):

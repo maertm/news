@@ -98,6 +98,14 @@ class Topic(_Strict):
     # Optional per-topic overrides of the research settings in config.yaml.
     searches: int | None = Field(default=None, ge=1, le=5)      # brief: max 5 a day, follow-ups included
     max_sources: int | None = Field(default=None, ge=1, le=25)
+    # Search focus. preferred_domains_mode: "prefer" ranks those sites higher
+    # but still searches the whole web; "restrict" searches only them.
+    preferred_domains_mode: Literal["off", "prefer", "restrict"] = "off"
+    # Tavily country boost, lowercase English name (e.g. "australia"); general searches only.
+    country: str | None = None
+    # If set, a result must mention at least one of these (in its title,
+    # snippet or web address) or it is dropped before Claude sees it.
+    require_any: list[str] = Field(default_factory=list)
 
 
 class TopicsFile(_Strict):

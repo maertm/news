@@ -74,7 +74,9 @@ class AgentReachClient:
             error = payload.get("error") or {}
             hint = error.get("hint") or error.get("message") or error
             raise AgentReachError(f"agent-reach {' '.join(args[:2])} failed: {hint}")
-        return payload.get("result")
+        # Channel commands (read, search) put their output in `items`;
+        # management commands (version, doctor) in `result`.
+        return payload["items"] if "items" in payload else payload.get("result")
 
     def read(self, url: str) -> str:
         """Return the readable text of a public web page."""
@@ -118,10 +120,15 @@ def _last_json_object(stdout: str) -> dict[str, Any] | None:
 
 def _extract_text(result: Any) -> str:
     """The shape of `result` differs by channel; find the page text in it."""
+    if result is None:
+        return ""
     if isinstance(result, str):
         return result
+    if isinstance(result, list):   # items: [{"title", "url", "text", ...}]
+        return "\n\n".join(t for t in (_extract_text(i) for i in result) if t)
     if isinstance(result, dict):
-        for key in ("content", "markdown", "text", "body"):
+        for key in ("text", "content", "markdown", "body"):
             if isinstance(result.get(key), str):
                 return result[key]
-    return json.dumps(result, ensure_ascii=False)
+        return ""
+    return str(result)

@@ -78,6 +78,8 @@ class TavilyClient:
         search_depth: SearchDepth = "basic",
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
+        include_domains_mode: Literal["restrict", "prefer"] = "restrict",
+        country: str | None = None,
     ) -> SearchResponse:
         body: dict[str, object] = {
             "query": query,
@@ -93,6 +95,9 @@ class TavilyClient:
             body["include_published_date"] = True
         if include_domains:
             body["include_domains"] = include_domains
+            body["include_domains_mode"] = include_domains_mode
+        if country and topic == "general":   # Tavily accepts country only for general searches
+            body["country"] = country
         if exclude_domains:
             body["exclude_domains"] = exclude_domains
 

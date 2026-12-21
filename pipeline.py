@@ -85,6 +85,9 @@ def research_topic(
             planned.query, topic=planned.topic, time_range=planned.time_range,
             max_results=r.results_per_query, search_depth=config.tavily.search_depth,
             exclude_domains=topic.blocked_domains or None,
+            include_domains=topic.preferred_domains if topic.preferred_domains_mode != "off" else None,
+            include_domains_mode="prefer" if topic.preferred_domains_mode == "prefer" else "restrict",
+            country=topic.country,
         )
         stats.search_credits += response.credits_used
         per_search.append(response.results)

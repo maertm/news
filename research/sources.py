@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -50,6 +51,12 @@ def interleave(result_lists: list[list[SearchResult]]) -> list[SearchResult]:
     return merged
 
 
+def _plain(text: str) -> str:
+    """Lower case, with hyphens, underscores and slashes as spaces, so
+    "St Albans Park" also matches .../st-albans-park-crash/."""
+    return " ".join(re.sub(r"[-_/+]", " ", text.lower()).split())
+
+
 def select_candidates(
     results: list[SearchResult],
     topic: Topic,
@@ -61,8 +68,9 @@ def select_candidates(
     Input order is preserved: pass results already in priority order (see `interleave`)."""
     seen: set[str] = set()
     kept: list[SearchResult] = []
-    dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "empty": 0}
+    dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "off-topic": 0, "empty": 0}
     exclusions = [e.lower() for e in topic.exclusions]
+    required = [_plain(t) for t in topic.require_any]
 
     for r in results:
         norm = normalise_url(r.url)
@@ -77,6 +85,8 @@ def select_candidates(
             dropped["blocked"] += 1
         elif any(e in text for e in exclusions):
             dropped["excluded"] += 1
+        elif required and not any(t in _plain(f"{text} {r.url}") for t in required):
+            dropped["off-topic"] += 1
         else:
             kept.append(r)
         seen.add(norm)

@@ -198,6 +198,6 @@ def extract_sources(
                 sources,
             ))
     kept = [s for s in done if s.link_status != "broken"]
-    counts = {kind: sum(s.extraction == kind for s in kept) for kind in ("full", "agent-reach", "snippet")}
+    counts = {kind: sum(s.extraction == kind for s in kept) for kind in ("full", "agent-reach", "summary", "snippet")}
     log.info("Extraction: %s; dropped %d broken link(s)", counts, len(done) - len(kept))
     return kept

@@ -155,6 +155,11 @@ topics:
       - City of Greater Geelong St Albans Park council planning roadworks
       - St Albans Park Geelong police incident
     keywords: [St Albans Park, Geelong, Whittington, Newcomb, Moolap]
+    # Search focus: Australian results, local outlets ranked first, and drop
+    # anything that doesn't mention the area (there are other St Albans).
+    country: australia
+    preferred_domains_mode: prefer
+    require_any: [St Albans Park, Geelong, Whittington, Newcomb, Moolap]
     exclusions:
       - Hertfordshire
       - Brimbank
