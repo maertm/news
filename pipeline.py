@@ -132,7 +132,8 @@ def deliver(
 ) -> int:
     """Post the report; mark findings delivered message by message. Returns messages posted."""
     payloads = discord_webhook.build_report(
-        topic.name, MODE_LABELS[mode], report_date, findings, config.discord.username
+        topic.name, MODE_LABELS[mode], report_date, findings, config.discord.username,
+        image_style=config.discord.image_style,
     )
     key = report_key(topic, mode, report_date, findings)
     posted = 0

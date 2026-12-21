@@ -66,6 +66,9 @@ class StorageSettings(_Strict):
 class DiscordSettings(_Strict):
     username: str = "Research Agent"
     max_retries: int = 3
+    # Article pictures: a small thumbnail beside each finding when the article
+    # has a preview image (default), a full-width image, or none.
+    image_style: Literal["thumbnail", "large", "none"] = "thumbnail"
 
 
 class AppConfig(_Strict):

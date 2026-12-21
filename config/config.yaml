@@ -50,3 +50,6 @@ storage:
 discord:
   username: Research Agent
   max_retries: 3
+  # Article pictures: thumbnail (small, beside the text) when the article has
+  # a preview image; large (full width under the text); or none.
+  image_style: thumbnail

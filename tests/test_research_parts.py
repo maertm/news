@@ -132,3 +132,18 @@ def test_topic_overrides_are_bounded():
     assert topic(searches=5, max_sources=16).searches == 5
     with pytest.raises(ValidationError):
         topic(searches=6)   # brief: at most 5 searches per topic per day
+
+
+# ------------------------------------------------------------------ images
+
+def test_preview_image_reads_og_image_and_resolves_relative_links():
+    from research.extractor import preview_image
+    html = '<html><head><meta property="og:image" content="/img/lead.jpg"><title>x</title></head><body></body></html>'
+    assert preview_image(html, "https://news.example/story") == "https://news.example/img/lead.jpg"
+
+
+@pytest.mark.parametrize("content", ["http://insecure.example/a.jpg", "data:image/png;base64,AAAA", ""])
+def test_preview_image_rejects_non_https(content):
+    from research.extractor import preview_image
+    html = f'<html><head><meta property="og:image" content="{content}"></head><body></body></html>'
+    assert preview_image(html, "https://news.example/story") == ""

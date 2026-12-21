@@ -134,3 +134,35 @@ def test_findings_marked_delivered_per_message(tmp_path, monkeypatch):
     assert len(delivered) == first_message_findings
     assert 0 < first_message_findings < 6
     db.close()
+
+
+# --------------------------------------------------------------- images
+
+def test_thumbnail_is_default_when_article_has_an_image():
+    f = finding(1)
+    f.sources[0].image_url = "https://cdn.example/pic.jpg"
+    embed = build_report("AI", "Daily", "d", [f], "R")[0]["embeds"][1]
+    assert embed["thumbnail"] == {"url": "https://cdn.example/pic.jpg"}
+    assert "image" not in embed
+
+
+def test_no_image_when_article_has_none():
+    embed = build_report("AI", "Daily", "d", [finding(1)], "R")[0]["embeds"][1]
+    assert "thumbnail" not in embed and "image" not in embed
+
+
+@pytest.mark.parametrize("style, key", [("large", "image"), ("none", None)])
+def test_image_style_setting(style, key):
+    f = finding(1)
+    f.sources[0].image_url = "https://cdn.example/pic.jpg"
+    embed = build_report("AI", "Daily", "d", [f], "R", image_style=style)[0]["embeds"][1]
+    assert ("image" in embed) == (key == "image")
+    assert "thumbnail" not in embed
+
+
+def test_image_falls_back_to_next_source():
+    f = finding(1)
+    extra = Source(id="S9", url="https://other.example/x", normalised_url="https://other.example/x", title="t",
+                   domain="other.example", snippet="", published=NOW, search_score=1, image_url="https://cdn.other/p.png")
+    f.sources.append(extra)
+    assert f.image_url == "https://cdn.other/p.png"

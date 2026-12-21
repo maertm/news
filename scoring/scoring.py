@@ -44,6 +44,11 @@ class RankedFinding:
         return self.sources[0].url
 
     @property
+    def image_url(self) -> str:
+        """The first preview image among the finding's sources, primary source first."""
+        return next((s.image_url for s in self.sources if s.image_url), "")
+
+    @property
     def importance(self) -> str:
         return "High" if self.total >= 80 else "Medium" if self.total >= 65 else "Low"
 

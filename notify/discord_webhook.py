@@ -88,7 +88,7 @@ def _confidence_label(finding) -> str:
     return label
 
 
-def finding_embed(finding) -> dict:
+def finding_embed(finding, image_style: str = "thumbnail") -> dict:
     d = finding.draft
     description = f"{d.summary.strip()}\n\n**Why it matters:** {d.why_it_matters.strip()}"
     if finding.notes:
@@ -103,13 +103,19 @@ def finding_embed(finding) -> dict:
     if d.event_date:
         fields.append({"name": "Event date", "value": d.event_date, "inline": True})
     fields.append({"name": "Sources", "value": _clip(sources, 1024), "inline": False})
-    return {
+    embed = {
         "title": _clip(f"{finding.rank}. {d.headline}", 256),
         "url": finding.primary_url,
         "description": _clip(description, 1500),
         "color": _COLOURS[finding.importance],
         "fields": fields,
     }
+    image = getattr(finding, "image_url", "")
+    if image and image_style == "thumbnail":
+        embed["thumbnail"] = {"url": image}
+    elif image and image_style == "large":
+        embed["image"] = {"url": image}
+    return embed
 
 
 def header_embed(topic_name: str, mode_label: str, report_date: str, count: int) -> dict:
@@ -143,9 +149,12 @@ def pack_messages(embeds: list[dict], username: str) -> list[dict]:
     return [{"username": username, "embeds": m, "allowed_mentions": NO_MENTIONS} for m in messages if m]
 
 
-def build_report(topic_name: str, mode_label: str, report_date: str, findings: list, username: str) -> list[dict]:
+def build_report(
+    topic_name: str, mode_label: str, report_date: str, findings: list, username: str,
+    image_style: str = "thumbnail",
+) -> list[dict]:
     embeds = [header_embed(topic_name, mode_label, report_date, len(findings))]
-    embeds += [finding_embed(f) for f in findings]
+    embeds += [finding_embed(f, image_style) for f in findings]
     return pack_messages(embeds, username)
 
 
@@ -156,8 +165,10 @@ def render_markdown(topic_name: str, mode_label: str, report_date: str, findings
         lines.append("_No new findings met the minimum score._")
     for f in findings:
         d = f.draft
+        image = getattr(f, "image_url", "")
         lines += [
             f"### {f.rank}. {d.headline}",
+            *([f'<img src="{image}" width="160" alt="">', ""] if image else []),
             f"**{_CATEGORY_LABELS.get(d.category, d.category)}** · score {f.total:.0f} ({f.importance}) · "
             f"confidence {_confidence_label(f)} · published {d.published_date or 'unknown'}"
             + (f" · event {d.event_date}" if d.event_date else ""),

@@ -68,6 +68,25 @@ def fetch_html(url: str, client: httpx.Client, max_bytes: int) -> tuple[int, str
     return 310, ""  # too many redirects
 
 
+def preview_image(html: str, page_url: str) -> str:
+    """The page's own preview image (og:image / twitter:image), or "".
+
+    Only the link is kept: Discord fetches and shows the picture, the same way
+    it shows link previews. Only plain https links are accepted."""
+    try:
+        metadata = trafilatura.extract_metadata(html, default_url=page_url)
+    except Exception:  # metadata parsing must never break extraction
+        return ""
+    image = (getattr(metadata, "image", None) or "").strip()
+    if not image:
+        return ""
+    image = urljoin(page_url, image)
+    parsed = urlparse(image)
+    if parsed.scheme != "https" or not parsed.hostname or len(image) > 2000:
+        return ""
+    return image
+
+
 def _extract_one(
     source: Source,
     client: httpx.Client,
@@ -81,6 +100,7 @@ def _extract_one(
         status, html = fetch_html(source.url, client, max_bytes)
         if status == 200:
             source.link_status = "ok"
+            source.image_url = preview_image(html, source.url)
             text = trafilatura.extract(html, url=source.url, include_comments=False,
                                        include_tables=False, favor_precision=True) or ""
             if len(text) >= MIN_TEXT_CHARS:

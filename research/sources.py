@@ -30,6 +30,7 @@ class Source:
     text: str = ""
     extraction: Extraction = "snippet"
     link_status: LinkStatus = "unchecked"
+    image_url: str = ""          # the page's preview image (og:image), if any
 
     @property
     def best_text(self) -> str:
