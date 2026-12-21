@@ -118,3 +118,17 @@ def test_rank_findings_drops_reported_headlines():
     ranked = rank_findings([draft("OpenAI launches new model")], sources, topic(), NOW,
                            reported_headlines=["OpenAI launches a new model"], repeat_similarity=0.85)
     assert ranked == []
+
+
+def test_interleave_takes_results_from_each_search_in_turn():
+    from research.sources import interleave
+    a = [SearchResult(title=f"a{i}", url=f"https://a.example/{i}") for i in range(3)]
+    b = [SearchResult(title=f"b{i}", url=f"https://b.example/{i}") for i in range(1)]
+    assert [r.title for r in interleave([a, b])] == ["a0", "b0", "a1", "a2"]
+
+
+def test_topic_overrides_are_bounded():
+    from pydantic import ValidationError
+    assert topic(searches=5, max_sources=16).searches == 5
+    with pytest.raises(ValidationError):
+        topic(searches=6)   # brief: at most 5 searches per topic per day

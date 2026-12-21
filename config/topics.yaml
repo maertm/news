@@ -8,6 +8,8 @@
 # blocked_domains    never use these sites
 # max_findings       daily report size (fewer are posted if not enough qualify)
 # min_score          total score (0-100) a finding needs to be posted
+# searches           optional: Tavily searches per run for this topic (default 3, max 5)
+# max_sources        optional: sources fetched and sent to Claude (default 12)
 
 topics:
   - slug: ai
@@ -27,5 +29,84 @@ topics:
     exclusions: [horoscope, coupon, "best AI tools", sponsored]
     preferred_domains: [reuters.com, apnews.com, theverge.com, arstechnica.com, technologyreview.com, abc.net.au]
     blocked_domains: [pinterest.com, quora.com]
+    max_findings: 5
+    min_score: 55
+
+  - slug: au-economy
+    name: Australian Economy
+    enabled: true
+    description: >
+      Significant developments in the Australian economy, with official and
+      primary sources preferred. Counts:
+      MONETARY POLICY - Reserve Bank of Australia cash rate decisions, board
+      statements and minutes, Statement on Monetary Policy forecasts, and
+      speeches by the Governor or Deputy Governors that signal policy.
+      DATA RELEASES - ABS figures for CPI and the monthly CPI indicator, labour
+      force and unemployment, the Wage Price Index, GDP and national accounts,
+      retail trade, household spending, building approvals and the trade
+      balance; report the actual figure and how it compares with forecasts or
+      the previous period.
+      FISCAL POLICY - the federal Budget, MYEFO, Treasury forecasts, major tax
+      or spending changes, and state budgets with national impact.
+      HOUSING AND CREDIT - home prices, rents, lending and mortgage stress, and
+      APRA lending rules.
+      WAGES AND INDUSTRIAL RELATIONS - the Fair Work Commission annual wage
+      review and major wage decisions.
+      TRADE AND COMMODITIES - iron ore, coal, LNG and critical minerals prices
+      and volumes, trade with China and other major partners, tariffs, and the
+      Australian dollar when it moves sharply.
+      FINANCIAL SYSTEM - big four bank results, financial stability warnings,
+      and major ASIC, ACCC or APRA actions with economy-wide effect.
+      BUSINESS AND CONSUMERS - major business or consumer confidence surveys,
+      large insolvencies or layoffs, productivity, and energy prices where they
+      drive inflation or cost of living.
+      Overseas events count only when sources tie them directly to Australia's
+      economy. Scheduled releases or RBA meetings are upcoming only when a
+      source confirms the date.
+      Not: stock tips or "shares to buy", personal-finance advice or product
+      comparisons, routine daily market wraps without a major move, crypto
+      price chatter, sponsored content, or opinion columns with no new facts.
+    searches: 5
+    max_sources: 16
+    search_queries:
+      - Reserve Bank of Australia cash rate decision
+      - Australia inflation CPI ABS data
+      - Australian economy unemployment wages GDP figures
+      - Australian federal budget Treasury fiscal forecast
+      - Australia housing prices rents mortgage lending
+      # Not searched while `searches` is 5. Swap one in to cover it:
+      - Australia exports iron ore LNG China trade
+      - Australian dollar ASX major move economy
+    keywords: [RBA, cash rate, inflation, CPI, unemployment, GDP, federal budget, housing market, iron ore, Australian dollar]
+    exclusions:
+      - stocks to buy
+      - shares to buy
+      - price prediction
+      - best savings account
+      - best credit card
+      - promo code
+      - sponsored
+      - horoscope
+    preferred_domains:
+      # official and primary sources
+      - rba.gov.au
+      - abs.gov.au
+      - treasury.gov.au
+      - budget.gov.au
+      - apra.gov.au
+      - asic.gov.au
+      - accc.gov.au
+      - fwc.gov.au
+      # reporting
+      - abc.net.au
+      - afr.com
+      - smh.com.au
+      - theage.com.au
+      - theguardian.com
+      - reuters.com
+      - bloomberg.com
+      - sbs.com.au
+      - theconversation.com
+    blocked_domains: [pinterest.com, quora.com, reddit.com, facebook.com, tiktok.com, youtube.com]
     max_findings: 5
     min_score: 55

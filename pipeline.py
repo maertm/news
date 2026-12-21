@@ -28,7 +28,7 @@ from research.agent_reach import AgentReachClient, AgentReachError
 from research.extractor import extract_sources
 from research.planner import plan_recent_searches
 from research.search import TavilyClient, TavilyError
-from research.sources import select_candidates
+from research.sources import interleave, select_candidates
 from scoring.scoring import RankedFinding, rank_findings
 from storage.database import Database
 from utils.config import AppConfig, Topic
@@ -79,18 +79,21 @@ def research_topic(
     r = config.research
 
     # 1-2. Plan and collect.
-    results = []
-    for planned in plan_recent_searches(topic, r.searches_per_topic):
+    per_search = []
+    for planned in plan_recent_searches(topic, topic.searches or r.searches_per_topic):
         response = tavily.search(
             planned.query, topic=planned.topic, time_range=planned.time_range,
             max_results=r.results_per_query, search_depth=config.tavily.search_depth,
             exclude_domains=topic.blocked_domains or None,
         )
         stats.search_credits += response.credits_used
-        results.extend(response.results)
+        per_search.append(response.results)
 
     # 3. Filter in code (repeats, blocked sites, exclusions) before Claude.
-    candidates = select_candidates(results, topic, already_reported=db.reported_urls(topic.slug), limit=r.max_sources)
+    candidates = select_candidates(
+        interleave(per_search), topic,
+        already_reported=db.reported_urls(topic.slug), limit=topic.max_sources or r.max_sources,
+    )
     if not candidates:
         log.info("No new candidates for %s", topic.slug)
         return []

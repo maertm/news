@@ -19,7 +19,7 @@ claude:
   max_calls_per_run: 20
 
 tavily:
-  # basic = 1 credit, advanced = 2 credits. Free plan: 1,500 credits a month.
+  # basic = 1 credit, advanced = 2 credits. Free plan: 1,000 credits a month.
   search_depth: basic
   max_results: 5
   timeout_seconds: 30

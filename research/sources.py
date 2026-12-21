@@ -36,6 +36,15 @@ class Source:
         return self.text or self.snippet
 
 
+def interleave(result_lists: list[list[SearchResult]]) -> list[SearchResult]:
+    """Take results from each search in turn (1st of each, then 2nd of each...),
+    so one search can't fill every slot."""
+    merged: list[SearchResult] = []
+    for i in range(max((len(r) for r in result_lists), default=0)):
+        merged.extend(r[i] for r in result_lists if i < len(r))
+    return merged
+
+
 def select_candidates(
     results: list[SearchResult],
     topic: Topic,
@@ -43,13 +52,14 @@ def select_candidates(
     already_reported: set[str],
     limit: int,
 ) -> list[Source]:
-    """Drop repeats, blocked sites and clearly irrelevant items; keep the best `limit`."""
+    """Drop repeats, blocked sites and clearly irrelevant items; keep the first `limit`.
+    Input order is preserved: pass results already in priority order (see `interleave`)."""
     seen: set[str] = set()
     kept: list[SearchResult] = []
     dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "empty": 0}
     exclusions = [e.lower() for e in topic.exclusions]
 
-    for r in sorted(results, key=lambda r: r.score or 0, reverse=True):
+    for r in results:
         norm = normalise_url(r.url)
         text = f"{r.title} {r.content}".lower()
         if not r.title.strip() and not r.content.strip():
