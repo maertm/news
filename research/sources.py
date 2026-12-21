@@ -13,7 +13,10 @@ from utils.helpers import domain_matches, domain_of, normalise_url, parse_date
 
 log = logging.getLogger(__name__)
 
-Extraction = Literal["full", "agent-reach", "snippet"]
+# full / agent-reach: article text; summary: the publisher's own summary
+# (paywalled or unreadable pages); snippet: only the search snippet.
+Extraction = Literal["full", "agent-reach", "summary", "snippet"]
+FREE_TEXT = ("full", "agent-reach")
 LinkStatus = Literal["ok", "blocked", "broken", "unchecked"]
 
 
@@ -31,6 +34,7 @@ class Source:
     extraction: Extraction = "snippet"
     link_status: LinkStatus = "unchecked"
     image_url: str = ""          # the page's preview image (og:image), if any
+    paywalled: bool = False      # page marked isAccessibleForFree=false
 
     @property
     def best_text(self) -> str:

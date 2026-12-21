@@ -162,3 +162,68 @@ def test_monthly_topics_fade_more_slowly():
     monthly = recency_score("recent", ten_days, None, NOW, half_life_hours=240)
     assert weekly == pytest.approx(12.5, abs=0.1)    # 216 h past the first day = 3 half-lives of 72 h
     assert monthly == pytest.approx(53.6, abs=0.1)   # 216 h = 0.9 of a 240 h half-life
+
+
+# ------------------------------------------------------------------ paywalls
+
+PAYWALLED_HTML = """<html><head>
+<meta property="og:description" content="Council approves the foreshore upgrade after a two-year review.">
+<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script>
+</head><body><p>Subscribe to read more.</p></body></html>"""
+
+
+class _Reader:
+    """Stand-in for Agent-Reach that records which pages it was asked to read."""
+    def __init__(self, text=""):
+        self.text, self.urls = text, []
+
+    def read(self, url):
+        self.urls.append(url)
+        return self.text
+
+
+def _extract(monkeypatch, html, *, status=200, reader=None, snippet="snip"):
+    from research import extractor
+    monkeypatch.setattr(extractor, "fetch_html", lambda url, client, max_bytes: (status, html))
+    s = Source(id="S1", url="https://paper.example/story", normalised_url="paper.example/story",
+               title="t", domain="paper.example", snippet=snippet, published=NOW, search_score=1)
+    return extractor._extract_one(s, None, reader, max_bytes=10_000, max_chars=3_500)
+
+
+def test_paywalled_page_uses_publisher_summary_and_skips_agent_reach(monkeypatch):
+    reader = _Reader("x" * 1000)
+    s = _extract(monkeypatch, PAYWALLED_HTML, reader=reader)
+    assert s.paywalled and s.extraction == "summary"
+    assert s.text == "Council approves the foreshore upgrade after a two-year review.\n\nsnip"
+    assert reader.urls == []   # never try to read around a paywall
+
+
+def test_unreadable_page_falls_back_to_publisher_summary(monkeypatch):
+    html = '<html><head><meta name="description" content="Short publisher blurb."></head><body></body></html>'
+    s = _extract(monkeypatch, html, reader=_Reader(""), snippet="Short publisher blurb.")
+    assert not s.paywalled and s.extraction == "summary" and s.text == "Short publisher blurb."
+
+
+def test_page_without_summary_keeps_snippet(monkeypatch):
+    s = _extract(monkeypatch, "<html><body></body></html>", reader=None)
+    assert s.extraction == "snippet" and s.text == ""
+
+
+def test_free_full_text_source_becomes_primary_link():
+    paywalled = source("S1", "https://paper.example/1", extraction="summary")
+    paywalled.paywalled = True
+    free = source("S2", "https://free.example/2", extraction="full")
+    ranked = rank_findings([draft("Story", ids=["S1", "S2"], rel=90, sig=80)], [paywalled, free],
+                           topic(), NOW, reported_headlines=[], repeat_similarity=0.85)
+    assert ranked[0].primary_url == "https://free.example/2"
+    assert [s.id for s in ranked[0].sources] == ["S2", "S1"]
+    assert ranked[0].notes == []   # a free source carries it: no downgrade
+
+
+def test_summary_only_finding_is_downgraded_and_marked():
+    paywalled = source("S1", "https://paper.example/1", extraction="summary")
+    paywalled.paywalled = True
+    ranked = rank_findings([draft("Story", ids=["S1"], rel=90, sig=80)], [paywalled],
+                           topic(), NOW, reported_headlines=[], repeat_similarity=0.85)
+    assert ranked[0].confidence == "medium"
+    assert ranked[0].notes == ["based on publisher summaries only", "paywalled"]

@@ -14,7 +14,7 @@ from datetime import datetime
 
 from ai.schemas import FindingDraft
 from research.planner import RECENCY_HALF_LIFE_HOURS
-from research.sources import Source
+from research.sources import FREE_TEXT, Source
 from utils.config import Topic
 from utils.helpers import headline_similarity, parse_date
 
@@ -27,6 +27,7 @@ WEIGHTS: dict[str, dict[str, float]] = {
 }
 
 _DOWNGRADE = {"high": "medium", "medium": "low", "low": "low"}
+_ACCESS_RANK = {"full": 0, "agent-reach": 0, "summary": 1, "snippet": 2}
 
 
 @dataclass
@@ -102,8 +103,9 @@ def rank_findings(
             log.info("Dropping repeat of an earlier report: %r", draft.headline)
             continue
 
-        # Primary URL: a fully extracted source first, then search order.
-        cited.sort(key=lambda s: (s.extraction == "snippet", s.id))
+        # Primary URL: a free, fully readable source first (so the main link
+        # isn't paywalled when a free one covers the story), then search order.
+        cited.sort(key=lambda s: (_ACCESS_RANK.get(s.extraction, 2), s.paywalled, s.id))
         publishers = len({s.domain for s in cited})
         dates = [s.published for s in cited if s.published]
         published = parse_date(draft.published_date) or (min(dates) if dates else None)
@@ -120,9 +122,14 @@ def rank_findings(
         total = round(sum(weights[k] * components[k] for k in weights), 1)
 
         confidence, notes = draft.confidence, []
-        if all(s.extraction == "snippet" for s in cited):
+        if all(s.extraction not in FREE_TEXT for s in cited):
             confidence = _DOWNGRADE[confidence]
-            notes.append("based on search snippets only")
+            if any(s.extraction == "summary" for s in cited):
+                notes.append("based on publisher summaries only")
+            else:
+                notes.append("based on search snippets only")
+        if all(s.paywalled for s in cited):
+            notes.append("paywalled")
         if draft.speculative:
             notes.append("speculative")
         if draft.opinion:

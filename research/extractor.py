@@ -1,8 +1,12 @@
 """Fetch article pages and extract their text.
 
 Order: Trafilatura on the fetched page, then Agent-Reach (Jina Reader) if the
-page couldn't be fetched or yielded too little text, else keep the search
-snippet and lower confidence later.
+page couldn't be fetched or yielded too little text, then the publisher's own
+summary (og:description), else the search snippet. Summaries and snippets
+lower confidence later.
+
+Paywalls are respected: a page marked isAccessibleForFree=false gets only
+the publisher's summary, and is never sent to Agent-Reach.
 
 Safety: only public http(s) addresses are fetched (checked again after each
 redirect), with a time limit and a size limit. Page content is never run or
@@ -13,8 +17,10 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -68,23 +74,54 @@ def fetch_html(url: str, client: httpx.Client, max_bytes: int) -> tuple[int, str
     return 310, ""  # too many redirects
 
 
-def preview_image(html: str, page_url: str) -> str:
-    """The page's own preview image (og:image / twitter:image), or "".
+@dataclass(frozen=True)
+class PageMeta:
+    image: str = ""          # og:image, https only
+    description: str = ""    # og:description / meta description: the publisher's own summary
 
-    Only the link is kept: Discord fetches and shows the picture, the same way
-    it shows link previews. Only plain https links are accepted."""
+
+# Publishers mark paywalled articles with schema.org isAccessibleForFree=false
+# (Google requires it for paywalled content).
+_PAYWALL_MARKER = re.compile(r'"isAccessibleForFree"\s*:\s*"?(false|False|FALSE)"?')
+
+
+def is_paywalled(html: str) -> bool:
+    return bool(_PAYWALL_MARKER.search(html))
+
+
+def page_metadata(html: str, page_url: str) -> PageMeta:
+    """The preview image and summary a publisher shares for link previews.
+
+    For the image only the link is kept: Discord fetches and shows the picture,
+    the same way it shows link previews. Only plain https links are accepted."""
     try:
         metadata = trafilatura.extract_metadata(html, default_url=page_url)
     except Exception:  # metadata parsing must never break extraction
-        return ""
+        return PageMeta()
+    description = " ".join((getattr(metadata, "description", None) or "").split())
     image = (getattr(metadata, "image", None) or "").strip()
-    if not image:
-        return ""
-    image = urljoin(page_url, image)
-    parsed = urlparse(image)
-    if parsed.scheme != "https" or not parsed.hostname or len(image) > 2000:
-        return ""
-    return image
+    if image:
+        image = urljoin(page_url, image)
+        parsed = urlparse(image)
+        if parsed.scheme != "https" or not parsed.hostname or len(image) > 2000:
+            image = ""
+    return PageMeta(image=image, description=description)
+
+
+def preview_image(html: str, page_url: str) -> str:
+    return page_metadata(html, page_url).image
+
+
+def _summary_text(source: Source, description: str, max_chars: int) -> str:
+    """Publisher summary plus the search snippet, without repeating one inside the other."""
+    snippet = source.snippet.strip()
+    if not description or not snippet:
+        text = description or snippet
+    elif snippet in description or description in snippet:
+        text = max(description, snippet, key=len)
+    else:
+        text = f"{description}\n\n{snippet}"
+    return text[:max_chars]
 
 
 def _extract_one(
@@ -96,11 +133,21 @@ def _extract_one(
     max_chars: int,
 ) -> Source:
     status = 0
+    description = ""
     try:
         status, html = fetch_html(source.url, client, max_bytes)
         if status == 200:
             source.link_status = "ok"
-            source.image_url = preview_image(html, source.url)
+            meta = page_metadata(html, source.url)
+            source.image_url, description = meta.image, meta.description
+            if is_paywalled(html):
+                # Don't treat the free teaser as the article, and don't try to
+                # read around the paywall: use the publisher's own summary.
+                source.paywalled = True
+                if description or source.snippet:
+                    source.text, source.extraction = _summary_text(source, description, max_chars), "summary"
+                log.info("Paywalled: %s (using the publisher's summary)", source.domain)
+                return source
             text = trafilatura.extract(html, url=source.url, include_comments=False,
                                        include_tables=False, favor_precision=True) or ""
             if len(text) >= MIN_TEXT_CHARS:
@@ -128,6 +175,8 @@ def _extract_one(
                     source.link_status = "ok"
         except AgentReachError as exc:
             log.info("Agent-Reach read failed for %s: %s", source.domain, exc)
+    if source.extraction == "snippet" and description:
+        source.text, source.extraction = _summary_text(source, description, max_chars), "summary"
     log.info("Extracted %s via %s (HTTP %s)", source.domain, source.extraction, status or "-")
     return source
 

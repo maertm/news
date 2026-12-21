@@ -20,10 +20,18 @@ Rules:
 - category: "recent" for something that has happened; "upcoming" only when a source confirms a scheduled future date (put it in event_date); "trending" when many publishers cover it or a source shows fast-growing attention.
 - Mark rumours, predictions and unconfirmed claims speculative, and say so in the summary.
 - Mark findings that rest mainly on opinion or analysis pieces as opinion.
-- confidence: high = clear reporting, ideally from a primary or established source; medium = credible but limited detail; low = thin, snippet-only or unclear.
+- confidence: high = clear reporting, ideally from a primary or established source; medium = credible but limited detail; low = thin, snippet-only or unclear. A "publisher summary only" source is the publisher's own blurb for a paywalled or unreadable article: trust it as far as it goes, but don't infer details it doesn't state.
 - Score each factor from 0 to 100 independently. Judge significance against the topic's own scope: national topics against national news, local topics by how much they affect local residents. Be strict: routine items score below 50 for significance.
 - Dates as YYYY-MM-DD, or null if unknown.
 - Write in Australian English. Be concise and neutral."""
+
+
+TEXT_TYPES = {
+    "full": "full article",
+    "agent-reach": "full article",
+    "summary": "publisher summary only (article likely paywalled)",
+    "snippet": "search snippet only",
+}
 
 
 def analyse_topic(
@@ -41,7 +49,7 @@ def analyse_topic(
             "title": s.title,
             "publisher": s.domain,
             "published": s.published.date().isoformat() if s.published else None,
-            "text_type": "full article" if s.extraction != "snippet" else "search snippet only",
+            "text_type": TEXT_TYPES[s.extraction],
             "text": s.best_text,
         }
         for s in sources
