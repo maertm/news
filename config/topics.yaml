@@ -1,0 +1,31 @@
+# Research topics. Start with one; add more (up to six) once reports look right.
+#
+# slug               short id used in the database and on the command line
+# description        what counts as relevant; Claude reads this
+# search_queries     what Tavily searches for (each query costs 1 credit)
+# exclusions         words that drop a result in code before Claude sees it
+# preferred_domains  sources to favour (used from Milestone 4)
+# blocked_domains    never use these sites
+# max_findings       daily report size (fewer are posted if not enough qualify)
+# min_score          total score (0-100) a finding needs to be posted
+
+topics:
+  - slug: ai
+    name: Artificial Intelligence
+    enabled: true
+    description: >
+      Significant developments in artificial intelligence: new models and
+      capabilities, major product launches, research results, funding and
+      acquisitions, regulation and policy, safety incidents, and adoption by
+      large organisations or governments. Not: how-to guides, listicles,
+      stock tips, or minor product updates.
+    search_queries:
+      - artificial intelligence news
+      - new AI model release
+      - AI regulation policy government
+    keywords: [AI, artificial intelligence, LLM, machine learning, OpenAI, Anthropic, Google DeepMind]
+    exclusions: [horoscope, coupon, "best AI tools", sponsored]
+    preferred_domains: [reuters.com, apnews.com, theverge.com, arstechnica.com, technologyreview.com, abc.net.au]
+    blocked_domains: [pinterest.com, quora.com]
+    max_findings: 5
+    min_score: 55

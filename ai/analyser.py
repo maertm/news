@@ -1,0 +1,65 @@
+"""Ask Claude to turn a topic's sources into findings."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+from ai.claude_cli import CallStats, ClaudeCLI
+from ai.schemas import FindingDraft, TopicAnalysis
+from research.sources import Source
+from utils.config import ModelChoice, Topic
+
+SYSTEM_PROMPT = """You are a research analyst preparing a short, factual news digest.
+
+Rules:
+- Use only facts stated in the sources. You may use general knowledge only to explain why something matters.
+- Cite each finding's sources by their id (such as S3). Never invent ids, links or facts.
+- One finding per distinct development. Group every source about the same development, including syndicated or copied articles, into one finding.
+- Skip sources that are off-topic, older than the time window, or not about a concrete development.
+- category: "recent" for something that has happened; "upcoming" only when a source confirms a scheduled future date (put it in event_date); "trending" when many publishers cover it or a source shows fast-growing attention.
+- Mark rumours, predictions and unconfirmed claims speculative, and say so in the summary.
+- Mark findings that rest mainly on opinion or analysis pieces as opinion.
+- confidence: high = clear reporting, ideally from a primary or established source; medium = credible but limited detail; low = thin, snippet-only or unclear.
+- Score each factor from 0 to 100 independently. Be strict: routine news scores below 50 for significance.
+- Dates as YYYY-MM-DD, or null if unknown.
+- Write in Australian English. Be concise and neutral."""
+
+
+def analyse_topic(
+    claude: ClaudeCLI,
+    topic: Topic,
+    sources: list[Source],
+    *,
+    choice: ModelChoice,
+    now: datetime,
+    window_days: int,
+) -> tuple[list[FindingDraft], CallStats]:
+    payload = [
+        {
+            "id": s.id,
+            "title": s.title,
+            "publisher": s.domain,
+            "published": s.published.date().isoformat() if s.published else None,
+            "text_type": "full article" if s.extraction != "snippet" else "search snippet only",
+            "text": s.best_text,
+        }
+        for s in sources
+    ]
+    prompt = (
+        f"Topic: {topic.name}\n"
+        f"What counts: {topic.description.strip()}\n"
+        f"Today (UTC): {now.date().isoformat()}\n"
+        f"Time window: published in the last {window_days} days, favouring the last 72 hours.\n"
+        f"Identify up to {topic.max_findings + 3} distinct developments from the sources on standard input, "
+        "most important first."
+    )
+    result = claude.call(
+        prompt=prompt,
+        system=SYSTEM_PROMPT,
+        input_text=json.dumps(payload, ensure_ascii=False, indent=1),
+        output_model=TopicAnalysis,
+        model=choice.model,
+        effort=choice.effort,
+    )
+    return result.data.findings, result.stats

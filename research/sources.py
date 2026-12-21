@@ -1,0 +1,82 @@
+"""Candidate sources and the code-only filter that runs before Claude."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+from research.search import SearchResult
+from utils.config import Topic
+from utils.helpers import domain_matches, domain_of, normalise_url, parse_date
+
+log = logging.getLogger(__name__)
+
+Extraction = Literal["full", "agent-reach", "snippet"]
+LinkStatus = Literal["ok", "blocked", "broken", "unchecked"]
+
+
+@dataclass
+class Source:
+    id: str                      # S1, S2, ... shown to Claude
+    url: str
+    normalised_url: str
+    title: str
+    domain: str
+    snippet: str
+    published: datetime | None
+    search_score: float
+    text: str = ""
+    extraction: Extraction = "snippet"
+    link_status: LinkStatus = "unchecked"
+
+    @property
+    def best_text(self) -> str:
+        return self.text or self.snippet
+
+
+def select_candidates(
+    results: list[SearchResult],
+    topic: Topic,
+    *,
+    already_reported: set[str],
+    limit: int,
+) -> list[Source]:
+    """Drop repeats, blocked sites and clearly irrelevant items; keep the best `limit`."""
+    seen: set[str] = set()
+    kept: list[SearchResult] = []
+    dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "empty": 0}
+    exclusions = [e.lower() for e in topic.exclusions]
+
+    for r in sorted(results, key=lambda r: r.score or 0, reverse=True):
+        norm = normalise_url(r.url)
+        text = f"{r.title} {r.content}".lower()
+        if not r.title.strip() and not r.content.strip():
+            dropped["empty"] += 1
+        elif norm in seen:
+            dropped["duplicate"] += 1
+        elif norm in already_reported:
+            dropped["reported"] += 1
+        elif domain_matches(domain_of(r.url), topic.blocked_domains):
+            dropped["blocked"] += 1
+        elif any(e in text for e in exclusions):
+            dropped["excluded"] += 1
+        else:
+            kept.append(r)
+        seen.add(norm)
+
+    log.info("Candidates for %s: kept %d of %d, dropped %s", topic.slug, min(len(kept), limit), len(results), dropped)
+    return [
+        Source(
+            id=f"S{i}",
+            url=r.url,
+            normalised_url=normalise_url(r.url),
+            title=r.title.strip(),
+            domain=domain_of(r.url),
+            snippet=r.content.strip(),
+            published=parse_date(r.published_date),
+            search_score=r.score or 0.0,
+        )
+        for i, r in enumerate(kept[:limit], start=1)
+    ]

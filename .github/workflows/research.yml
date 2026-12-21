@@ -1,0 +1,113 @@
+# Research run: search, analyse with Claude (subscription via OAuth token),
+# and post one report per topic to Discord.
+#
+# The SQLite database (history of posted findings, used to avoid repeats)
+# lives on the `state` branch: restored before the run, saved after it.
+name: Research run
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build the report but don't post it to Discord
+        type: boolean
+        default: false
+      topic:
+        description: Topic slug to run (empty = all enabled topics)
+        type: string
+        default: ""
+  # Automatic daily runs come in Milestone 6. GitHub cron is in UTC:
+  # "0 19 * * *" = 06:00 AEDT (summer) / 05:00 AEST (winter).
+  # schedule:
+  #   - cron: "0 19 * * *"
+
+permissions:
+  contents: write   # to save the database to the `state` branch
+
+concurrency:
+  group: research-agent
+  cancel-in-progress: false
+
+env:
+  CLAUDE_CODE_VERSION: stable
+  AGENT_REACH_URL: https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      # Third-party tool: installed in a step with no secrets in its environment.
+      - name: Install Agent-Reach
+        continue-on-error: true   # the run carries on without it
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install "$AGENT_REACH_URL"
+          agent-reach version
+
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Log in to Claude Code (OAuth token)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          claude --version
+          claude auth status --text
+
+      - name: Restore database from the state branch
+        run: |
+          mkdir -p data
+          if git fetch --depth 1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:agent.db > data/agent.db
+            echo "Restored database ($(stat -c %s data/agent.db) bytes)"
+          else
+            echo "No state branch yet: starting with an empty database"
+          fi
+
+      - name: Run research
+        id: research
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TOPIC: ${{ inputs.topic }}
+        run: |
+          args=(run)
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          [ -n "$TOPIC" ] && args+=(--topic "$TOPIC")
+          python main.py "${args[@]}"
+
+      # Runs even if the research step failed, so anything already posted is
+      # remembered and never posted again.
+      - name: Save database to the state branch
+        if: always() && steps.research.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f data/agent.db ] || { echo "No database to save"; exit 0; }
+          tmp=$(mktemp -d)
+          cp data/agent.db "$tmp/agent.db"
+          cd "$tmp"
+          git init -q -b state
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add agent.db
+          git commit -q -m "Research state after run ${GITHUB_RUN_ID}"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:state
+          echo "Saved database to the state branch"

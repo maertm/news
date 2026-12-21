@@ -1,8 +1,9 @@
 """Entry point for the research agent.
 
-Milestone 1 provides one command:
-
-    python main.py check                 # Tavily search + Claude summary
+    python main.py run                   # research enabled topics, post to Discord
+    python main.py run --dry-run         # same, but print the report instead of posting
+    python main.py run --topic ai        # one topic only
+    python main.py check                 # connection check (Claude, Tavily, Agent-Reach, Discord)
     python main.py check --claude-only   # skip Tavily (no credits used)
     python main.py check --search-only   # skip Claude
 """
@@ -21,7 +22,8 @@ from notify import discord_webhook
 from notify.discord_webhook import DiscordError
 from research.agent_reach import AgentReachClient, AgentReachError
 from research.search import SearchResult, TavilyClient, TavilyError
-from utils.config import AppConfig, load_config
+import pipeline
+from utils.config import AppConfig, load_config, load_topics
 from utils.logger import setup_logging
 
 log = logging.getLogger("main")
@@ -139,6 +141,9 @@ def main(argv: list[str] | None = None) -> int:
     group = check.add_mutually_exclusive_group()
     group.add_argument("--claude-only", action="store_true", help="skip Tavily and use built-in sample text")
     group.add_argument("--search-only", action="store_true", help="skip Claude")
+    run_cmd = sub.add_parser("run", help="research topics and post reports to Discord")
+    run_cmd.add_argument("--dry-run", action="store_true", help="build the report but don't post it")
+    run_cmd.add_argument("--topic", action="append", help="topic slug to run (repeatable); default: all enabled")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
 
@@ -148,6 +153,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             return run_check(config, use_claude=not args.search_only, use_search=not args.claude_only)
+        if args.command == "run":
+            topics = load_topics()
+            if args.topic:
+                unknown = set(args.topic) - {t.slug for t in topics}
+                if unknown:
+                    print(f"[fail] Unknown topic slug(s): {', '.join(sorted(unknown))}")
+                    return 2
+                topics = [t for t in topics if t.slug in args.topic]
+            else:
+                topics = [t for t in topics if t.enabled]
+            if not topics:
+                print("[fail] No topics to run. Enable one in config/topics.yaml.")
+                return 2
+            return pipeline.run(config, topics, dry_run=args.dry_run)
     except (ClaudeError, TavilyError, DiscordError, AgentReachError) as exc:
         print(f"[fail] {type(exc).__name__}: {exc}")
         return 1

@@ -2,7 +2,33 @@
 
 A personal research agent. It searches the web for developments on chosen topics, uses Claude to rank them, and posts the best to Discord. It runs on GitHub Actions. Claude is called through the Claude Code CLI (`claude -p`) and signs in with a Claude subscription, not an API key.
 
-**Status: Milestone 1 (proof of connection).** `python main.py check` runs one Tavily search, sends the results to Claude through stdin, and validates Claude's structured JSON answer with Pydantic. It also confirms that Claude Code is signed in with the subscription.
+**Status: Milestones 2 and 3 (analysis and Discord delivery), first version.** `python main.py run` researches each enabled topic in [config/topics.yaml](config/topics.yaml) and posts one report per topic to Discord.
+
+## Posting news to Discord
+
+On GitHub: go to **Actions → Research run → Run workflow**.
+- Tick **dry_run** for the first try. The report then appears on the run's summary page and nothing is posted.
+- Untick it to post to your Discord channel.
+- Leave **topic** empty to run all enabled topics, or enter a slug such as `ai`.
+
+Each run does the following for each topic:
+1. **Plan:** builds the topic's searches (`searches_per_topic`, 3 Tavily credits by default).
+2. **Collect:** runs the searches on Tavily, covering the last 7 days.
+3. **Filter in code:** drops duplicate URLs, URLs already reported, blocked sites and excluded words.
+4. **Extract:** fetches each page (public addresses only, with time and size limits) and pulls out the text with Trafilatura. If that fails it tries Agent-Reach, and failing that keeps the search snippet and lowers the confidence. Broken links are dropped.
+5. **Analyse:** one Claude call (Sonnet) groups the sources into distinct developments and scores relevance, significance and trending evidence. Claude cites source IDs and the code fills in the URLs.
+6. **Rank in code:** works out recency with gradual decay and counts independent publishers, then applies the category weights from the brief. Findings below the topic's `min_score`, and headlines too similar to ones already posted, are dropped. Up to `max_findings` remain.
+7. **Store and post:** saves to SQLite, then posts embeds to Discord with mentions disabled, split to Discord's limits and retried if rate-limited. A report is recorded once posted, so the same report is never posted twice.
+
+The database lives on the **`state` branch**. It is restored before each run and saved afterwards, even if the run failed, so anything already posted is never posted again. Don't merge or delete that branch.
+
+If Claude's usage limit, or the per-run call cap, is reached, the run stops calling Claude, keeps what it has, posts a short notice, and the next run carries on.
+
+Locally: `python main.py run --dry-run` (needs `TAVILY_API_KEY` in `.env`).
+
+## Connection check
+
+`python main.py check` runs one Tavily search, sends the results to Claude through stdin, and validates Claude's structured JSON answer with Pydantic. It also confirms that Claude Code is signed in with the subscription.
 
 ## Setup
 

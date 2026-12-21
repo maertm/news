@@ -1,4 +1,4 @@
-"""Load config/config.yaml and secrets from .env."""
+"""Load config/config.yaml, config/topics.yaml and secrets from .env."""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "config" / "config.yaml"
+DEFAULT_TOPICS_PATH = ROOT / "config" / "topics.yaml"
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
@@ -45,13 +46,65 @@ class AgentReachSettings(_Strict):
     timeout_seconds: int = 90
 
 
+class ResearchSettings(_Strict):
+    timezone: str = "Australia/Sydney"
+    recent_days: int = 7
+    searches_per_topic: int = 3
+    results_per_query: int = 8
+    max_sources: int = 12
+    source_text_chars: int = 3500
+    fetch_timeout_seconds: int = 15
+    fetch_max_bytes: int = 2_000_000
+    repeat_headline_similarity: float = 0.85
+    repeat_lookback_days: int = 30
+
+
+class StorageSettings(_Strict):
+    database: str = "data/agent.db"
+
+
+class DiscordSettings(_Strict):
+    username: str = "Research Agent"
+    max_retries: int = 3
+
+
 class AppConfig(_Strict):
     claude: ClaudeSettings
     tavily: TavilySettings
     agent_reach: AgentReachSettings = AgentReachSettings()
+    research: ResearchSettings = ResearchSettings()
+    storage: StorageSettings = StorageSettings()
+    discord: DiscordSettings = DiscordSettings()
+
+
+class Topic(_Strict):
+    slug: str = Field(pattern=r"^[a-z0-9-]+$")
+    name: str
+    enabled: bool = True
+    description: str
+    search_queries: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    exclusions: list[str] = Field(default_factory=list)
+    preferred_domains: list[str] = Field(default_factory=list)
+    blocked_domains: list[str] = Field(default_factory=list)
+    max_findings: int = 5
+    min_score: int = 55
+
+
+class TopicsFile(_Strict):
+    topics: list[Topic]
 
 
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AppConfig:
     load_dotenv(ROOT / ".env")
     with open(path, encoding="utf-8") as fh:
         return AppConfig.model_validate(yaml.safe_load(fh))
+
+
+def load_topics(path: Path = DEFAULT_TOPICS_PATH) -> list[Topic]:
+    with open(path, encoding="utf-8") as fh:
+        topics = TopicsFile.model_validate(yaml.safe_load(fh)).topics
+    slugs = [t.slug for t in topics]
+    if len(slugs) != len(set(slugs)):
+        raise ValueError("Topic slugs in topics.yaml must be unique")
+    return topics

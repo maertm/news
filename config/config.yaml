@@ -19,7 +19,7 @@ claude:
   max_calls_per_run: 20
 
 tavily:
-  # basic = 1 credit, advanced = 2 credits. Free plan: 1,000 credits a month.
+  # basic = 1 credit, advanced = 2 credits. Free plan: 1,500 credits a month.
   search_depth: basic
   max_results: 5
   timeout_seconds: 30
@@ -31,3 +31,22 @@ agent_reach:
   enabled: true
   binary:            # leave empty to use AGENT_REACH_BIN or `agent-reach` on PATH
   timeout_seconds: 90
+
+research:
+  timezone: Australia/Sydney     # used for report dates
+  recent_days: 7                 # search window for recent news
+  searches_per_topic: 3          # Tavily credits per topic per run (brief: max 5/day incl. follow-ups)
+  results_per_query: 8
+  max_sources: 12                # sources fetched and sent to Claude per topic
+  source_text_chars: 3500        # article text per source sent to Claude
+  fetch_timeout_seconds: 15
+  fetch_max_bytes: 2000000
+  repeat_headline_similarity: 0.85   # headlines this similar to a posted one count as repeats
+  repeat_lookback_days: 30
+
+storage:
+  database: data/agent.db        # on GitHub this is saved to the `state` branch after each run
+
+discord:
+  username: Research Agent
+  max_retries: 3

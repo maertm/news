@@ -1,0 +1,120 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from ai.schemas import FactorScores, FindingDraft
+from research.extractor import UnsafeAddress, check_public_url
+from research.planner import plan_recent_searches
+from research.search import SearchResult
+from research.sources import Source, select_candidates
+from scoring.scoring import rank_findings, recency_score
+from utils.config import Topic
+from utils.helpers import headline_similarity, normalise_url, parse_date
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+
+
+def topic(**overrides):
+    base = dict(slug="ai", name="AI", description="AI news", search_queries=["a", "b", "a", "c"],
+                exclusions=["coupon"], blocked_domains=["spam.example"], max_findings=2, min_score=50)
+    base.update(overrides)
+    return Topic(**base)
+
+
+def source(sid, url, *, extraction="full", published=NOW, domain=None):
+    return Source(id=sid, url=url, normalised_url=normalise_url(url), title=f"T{sid}",
+                  domain=domain or url.split("/")[2], snippet="snip", published=published,
+                  search_score=0.5, extraction=extraction)
+
+
+def draft(headline="Big AI news", ids=("S1",), rel=90, sig=90, trend=50, **kw):
+    return FindingDraft(
+        headline=headline, category=kw.get("category", "recent"), summary="Summary.", why_it_matters="Why.",
+        published_date=kw.get("published_date"), event_date=kw.get("event_date"), organisations=[],
+        key_facts=[], source_ids=list(ids), confidence=kw.get("confidence", "high"),
+        speculative=False, opinion=False,
+        scores=FactorScores(relevance=rel, significance=sig, trending_evidence=trend),
+    )
+
+
+# ---------------------------------------------------------------- helpers
+
+def test_normalise_url_strips_tracking_and_www():
+    a = normalise_url("https://www.Example.com/story/?utm_source=x&id=5#top")
+    b = normalise_url("http://example.com/story?id=5")
+    assert a == b == "https://example.com/story?id=5"
+
+
+def test_parse_date_formats():
+    assert parse_date("2026-12-20") == datetime(2026, 12, 20, tzinfo=timezone.utc)
+    assert parse_date("Mon, 21 Dec 2026 01:00:00 GMT") == datetime(2026, 12, 21, 1, tzinfo=timezone.utc)
+    assert parse_date("2026-12-21T10:00:00Z").hour == 10
+    assert parse_date("garbage") is None
+
+
+def test_headline_similarity():
+    assert headline_similarity("OpenAI releases GPT-6", "OpenAI releases GPT-6!") > 0.95
+    assert headline_similarity("OpenAI releases GPT-6", "EU passes chip subsidy law") < 0.5
+
+
+def test_planner_dedupes_and_caps():
+    assert [p.query for p in plan_recent_searches(topic(), 2)] == ["a", "b"]
+
+
+# ---------------------------------------------------------------- filter
+
+def test_select_candidates_filters_in_code():
+    results = [
+        SearchResult(title="Good", url="https://news.example/1", content="AI thing", score=0.9),
+        SearchResult(title="Good dup", url="https://www.news.example/1?utm_source=x", content="AI", score=0.8),
+        SearchResult(title="Spam", url="https://sub.spam.example/2", content="AI", score=0.95),
+        SearchResult(title="Coupon deal", url="https://deals.example/3", content="AI", score=0.7),
+        SearchResult(title="Old", url="https://news.example/old", content="AI", score=0.6),
+        SearchResult(title="Fine", url="https://other.example/4", content="AI", score=0.5),
+    ]
+    kept = select_candidates(results, topic(), already_reported={"https://news.example/old"}, limit=5)
+    assert [s.url for s in kept] == ["https://news.example/1", "https://other.example/4"]
+    assert [s.id for s in kept] == ["S1", "S2"]
+
+
+# --------------------------------------------------------------- extractor
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/x", "http://localhost/x", "http://10.0.0.5/", "file:///etc/passwd"])
+def test_private_and_non_web_addresses_are_refused(url):
+    with pytest.raises(UnsafeAddress):
+        check_public_url(url)
+
+
+# ----------------------------------------------------------------- scoring
+
+def test_recency_decays_gradually():
+    assert recency_score("recent", NOW - timedelta(hours=10), None, NOW) == 100
+    assert recency_score("recent", NOW - timedelta(hours=96), None, NOW) == pytest.approx(50, abs=0.5)
+    assert recency_score("recent", None, None, NOW) == 40
+    assert recency_score("upcoming", None, NOW + timedelta(days=3), NOW) == 100
+    assert recency_score("upcoming", None, NOW - timedelta(days=3), NOW) == 0
+
+
+def test_rank_findings_scores_filters_and_orders():
+    sources = [source("S1", "https://a.example/1"), source("S2", "https://b.example/2"),
+               source("S3", "https://c.example/3", extraction="snippet")]
+    drafts = [
+        draft("Minor thing", ids=["S3"], rel=40, sig=20),                       # below min score
+        draft("Second story", ids=["S3"], rel=80, sig=70),                      # snippet only
+        draft("Top story", ids=["S1", "S2", "S9"], rel=95, sig=90, trend=60),   # S9 unknown: ignored
+        draft("No sources", ids=["S9"]),
+    ]
+    ranked = rank_findings(drafts, sources, topic(), NOW, reported_headlines=[], repeat_similarity=0.85)
+    assert [f.draft.headline for f in ranked] == ["Top story", "Second story"]
+    top, second = ranked
+    assert top.rank == 1 and not top.single_source and len(top.sources) == 2
+    assert second.confidence == "medium" and "based on search snippets only" in second.notes
+    assert second.single_source
+    assert set(top.components) == {"relevance", "significance", "recency", "trending"}
+
+
+def test_rank_findings_drops_reported_headlines():
+    sources = [source("S1", "https://a.example/1")]
+    ranked = rank_findings([draft("OpenAI launches new model")], sources, topic(), NOW,
+                           reported_headlines=["OpenAI launches a new model"], repeat_similarity=0.85)
+    assert ranked == []
