@@ -1,5 +1,6 @@
-# Milestone 1: prove that a GitHub-hosted runner can call Claude on the
-# subscription and run one Tavily search. Start it by hand from the Actions tab.
+# Milestone 1: prove that a GitHub-hosted runner can log in to Claude Code with
+# your subscription's OAuth token, run one Tavily search, and reach Discord.
+# Start it by hand from the Actions tab.
 name: Connection check
 
 on:
@@ -23,12 +24,46 @@ env:
   # Pin to a version number once a run passes, and bump it deliberately:
   # check after each update that subscription sign-in still works.
   CLAUDE_CODE_VERSION: stable
+  MODE: ${{ inputs.mode }}
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Check credentials
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          where="Settings > Secrets and variables > Actions > New repository secret"
+          missing=0
+          status() { [ -n "$1" ] && echo "set" || echo "**missing**"; }
+          {
+            echo "### Credentials"
+            echo "| Secret | Status | Needed for | How to get it |"
+            echo "|---|---|---|---|"
+            echo "| \`CLAUDE_CODE_OAUTH_TOKEN\` | $(status "$CLAUDE_CODE_OAUTH_TOKEN") | Claude Code login (all milestones) | run \`claude setup-token\` on your PC |"
+            echo "| \`TAVILY_API_KEY\` | $(status "$TAVILY_API_KEY") | web search (all milestones) | app.tavily.com |"
+            echo "| \`DISCORD_WEBHOOK_URL\` | $(status "$DISCORD_WEBHOOK_URL") | posting reports (Milestone 3 on) | Discord: Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL |"
+            echo
+            echo "Add missing secrets under: $where"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ "$MODE" != "search-only" ]; then
+            echo "::error title=CLAUDE_CODE_OAUTH_TOKEN missing::Run 'claude setup-token' on your PC and add the token under $where"
+            missing=1
+          fi
+          if [ -z "$TAVILY_API_KEY" ] && [ "$MODE" != "claude-only" ]; then
+            echo "::error title=TAVILY_API_KEY missing::Create a key at app.tavily.com and add it under $where"
+            missing=1
+          fi
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::warning title=Discord credentials needed::DISCORD_WEBHOOK_URL is not set. It is required from Milestone 3 (posting reports). In Discord: Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL, then add it under $where"
+          fi
+          exit $missing
+
       - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v6
@@ -40,17 +75,27 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Install Claude Code
+        if: env.MODE != 'search-only'
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - run: claude --version
+      # Claude Code reads the OAuth token from the environment; there is no
+      # browser login on a runner. This step shows the login and stops the job
+      # here if the token is invalid or expired.
+      - name: Log in to Claude Code (OAuth token)
+        if: env.MODE != 'search-only'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          claude --version
+          claude auth status --text
 
       - name: Run check
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
-          MODE: ${{ inputs.mode }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           case "$MODE" in
             claude-only) python main.py check --claude-only ;;

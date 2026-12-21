@@ -17,6 +17,8 @@ import sys
 
 from ai.claude_cli import ClaudeCLI, ClaudeError
 from ai.schemas import ConnectionCheck
+from notify import discord_webhook
+from notify.discord_webhook import DiscordError
 from research.search import SearchResult, TavilyClient, TavilyError
 from utils.config import AppConfig, load_config
 from utils.logger import setup_logging
@@ -39,7 +41,20 @@ SAMPLE_SOURCES = [
 ]
 
 
+def check_discord() -> int:
+    """Report whether the Discord webhook is configured and valid. Posts nothing."""
+    url = os.environ.get(discord_webhook.ENV_VAR, "")
+    if not url:
+        print(f"[needed] Discord: {discord_webhook.ENV_VAR} is not set. It is required from Milestone 3 "
+              f"(posting reports).\n         {discord_webhook.SETUP_HINT}")
+        return 0
+    info = discord_webhook.check_webhook(url)
+    print(f"[ok] Discord: webhook '{info.name}' found (channel {info.channel_id}); nothing was posted")
+    return 0
+
+
 def run_check(config: AppConfig, *, use_claude: bool, use_search: bool) -> int:
+    check_discord()
     sources = SAMPLE_SOURCES
 
     if use_search:
@@ -114,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             return run_check(config, use_claude=not args.search_only, use_search=not args.claude_only)
-    except (ClaudeError, TavilyError) as exc:
+    except (ClaudeError, TavilyError, DiscordError) as exc:
         print(f"[fail] {type(exc).__name__}: {exc}")
         return 1
     return 2

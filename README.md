@@ -25,11 +25,16 @@ Under **Settings → Secrets and variables → Actions**, add:
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | the token from step 2 |
 | `TAVILY_API_KEY` | the key from step 1 |
+| `DISCORD_WEBHOOK_URL` | needed from Milestone 3. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**, choose the channel, then **Copy Webhook URL**. Treat it like a password: anyone who has it can post to the channel. |
+
+Every run of the connection check shows a **Credentials** table on its summary page with each secret marked as set or missing. If a secret needed for that run is missing, the job stops with an error saying where to add it. If only the Discord webhook is missing, the run shows a warning and carries on.
+
+There's no browser login on a runner. Claude Code reads `CLAUDE_CODE_OAUTH_TOKEN` and uses it to sign in to your subscription. The **Log in to Claude Code** step runs `claude auth status`, which shows the sign-in in the log and stops the job if the token is invalid or has expired.
 
 Do **not** add `ANTHROPIC_API_KEY`. If it is set, Claude Code uses it instead of the subscription and bills per token. The agent strips it from Claude's environment anyway.
 
 ### 4. Run the check
-Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, the search results, and Claude's summaries with their source links.
+Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, the search results, and Claude's summaries with their source links. It also prints a Discord line: `[needed]` if the webhook isn't set yet, or `[ok]` if it is. The webhook is checked with a read-only request, so nothing is posted.
 
 ## Running locally
 
