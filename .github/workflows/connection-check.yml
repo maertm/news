@@ -24,6 +24,8 @@ env:
   # Pin to a version number once a run passes, and bump it deliberately:
   # check after each update that subscription sign-in still works.
   CLAUDE_CODE_VERSION: stable
+  # Pin to a specific release URL once a run passes.
+  AGENT_REACH_URL: https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
   MODE: ${{ inputs.mode }}
 
 jobs:
@@ -79,6 +81,19 @@ jobs:
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Third-party tool: installed in a step that has no secrets in its
+      # environment. Only channels that need no login are used.
+      - name: Install Agent-Reach
+        if: env.MODE != 'claude-only'
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install "$AGENT_REACH_URL"
+          agent-reach version
+          agent-reach channels || true
+          agent-reach doctor || true
 
       # Claude Code reads the OAuth token from the environment; there is no
       # browser login on a runner. This step shows the login and stops the job

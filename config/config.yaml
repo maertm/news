@@ -23,3 +23,11 @@ tavily:
   search_depth: basic
   max_results: 5
   timeout_seconds: 30
+
+# Free extra web source (Jina Reader / Exa through Agent-Reach). No key needed.
+# Used as a fallback page reader and extra search source. Only channels that
+# need no login are used.
+agent_reach:
+  enabled: true
+  binary:            # leave empty to use AGENT_REACH_BIN or `agent-reach` on PATH
+  timeout_seconds: 90

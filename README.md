@@ -6,26 +6,8 @@ A personal research agent. It searches the web for developments on chosen topics
 
 ## Setup
 
-### 1. Tavily
-Create a free key at <https://app.tavily.com>. The free plan gives 1,000 credits a month: a basic search costs 1 credit and an advanced search costs 2.
-
-### 2. Claude token for GitHub Actions
-Run this on your own machine (needs a Pro, Max, Ultra, Team or Enterprise plan):
-
-```
-claude setup-token
-```
-
-It prints a token that is valid for one year. Copy it straight away, because it isn't saved anywhere. Put a reminder in your calendar to renew it.
-
-### 3. GitHub secrets
-Under **Settings → Secrets and variables → Actions**, add:
-
-| Secret | Value |
-|---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | the token from step 2 |
-| `TAVILY_API_KEY` | the key from step 1 |
-| `DISCORD_WEBHOOK_URL` | needed from Milestone 3. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**, choose the channel, then **Copy Webhook URL**. Treat it like a password: anyone who has it can post to the channel. |
+### 1. Credentials
+Follow **[CREDENTIALS.md](CREDENTIALS.md)** to set up the three GitHub secrets: `CLAUDE_CODE_OAUTH_TOKEN`, `TAVILY_API_KEY` and `DISCORD_WEBHOOK_URL`. It includes step-by-step Discord webhook setup.
 
 Every run of the connection check shows a **Credentials** table on its summary page with each secret marked as set or missing. If a secret needed for that run is missing, the job stops with an error saying where to add it. If only the Discord webhook is missing, the run shows a warning and carries on.
 
@@ -33,8 +15,8 @@ There's no browser login on a runner. Claude Code reads `CLAUDE_CODE_OAUTH_TOKEN
 
 Do **not** add `ANTHROPIC_API_KEY`. If it is set, Claude Code uses it instead of the subscription and bills per token. The agent strips it from Claude's environment anyway.
 
-### 4. Run the check
-Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, the search results, and Claude's summaries with their source links. It also prints a Discord line: `[needed]` if the webhook isn't set yet, or `[ok]` if it is. The webhook is checked with a read-only request, so nothing is posted.
+### 2. Run the check
+Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, an Agent-Reach page read, the Tavily results, and Claude's summaries with their source links. It also prints a Discord line: `[needed]` if the webhook isn't set yet, or `[ok]` if it is. The webhook is checked with a read-only request, so nothing is posted.
 
 ## Running locally
 
@@ -48,6 +30,21 @@ python main.py check              # or --claude-only / --search-only
 ```
 
 Locally, Claude Code uses your interactive sign-in. If `claude` isn't on PATH, set `CLAUDE_BIN` in `.env` to the full path of `claude.exe`.
+
+## Where information comes from
+
+The code decides what is searched and fetched. Claude only analyses the text it is given, and has no tools of its own, except for capped follow-up searches from Milestone 5.
+
+| Source | Role | Cost | Status |
+|---|---|---|---|
+| **Tavily** ([research/search.py](research/search.py)) | Main planned searches, with date windows, domain filters and result counts set in code | 1 credit per basic search; 1,000 free a month | connection check |
+| **Agent-Reach** ([research/agent_reach.py](research/agent_reach.py)) | Free extra source: page reading (Jina Reader) as the fallback when Trafilatura fails, plus Exa web search, GitHub and YouTube. Only channels that need no login are used. | free, no key | connection check |
+| **Trafilatura** | First choice for extracting article text from pages | free, local | Milestone 2 |
+| **RSS feeds and official calendars** | Feeds and upcoming events | free | Milestone 2 and 5 |
+| **Claude WebSearch** | Follow-up searches to fill gaps, capped per run, with no WebFetch | your subscription limits | Milestone 5 |
+| Firecrawl | Not used: Agent-Reach covers page reading for free | (would need a key) | — |
+
+Agent-Reach is a third-party tool. It runs in a subprocess that doesn't receive this project's secrets, it is installed in a workflow step that has no secrets in its environment, and its output is treated as untrusted web content.
 
 ## How Claude is called
 

@@ -19,6 +19,7 @@ from ai.claude_cli import ClaudeCLI, ClaudeError
 from ai.schemas import ConnectionCheck
 from notify import discord_webhook
 from notify.discord_webhook import DiscordError
+from research.agent_reach import AgentReachClient, AgentReachError
 from research.search import SearchResult, TavilyClient, TavilyError
 from utils.config import AppConfig, load_config
 from utils.logger import setup_logging
@@ -26,6 +27,7 @@ from utils.logger import setup_logging
 log = logging.getLogger("main")
 
 CHECK_QUERY = "artificial intelligence"
+AGENT_REACH_TEST_URL = "https://example.com/"
 
 SAMPLE_SOURCES = [
     SearchResult(
@@ -53,9 +55,26 @@ def check_discord() -> int:
     return 0
 
 
+def check_agent_reach(config: AppConfig) -> int:
+    if not config.agent_reach.enabled:
+        print("[skip] Agent-Reach: disabled in config.yaml")
+        return 0
+    client = AgentReachClient(config.agent_reach.binary, timeout_seconds=config.agent_reach.timeout_seconds)
+    print(f"[ok] Agent-Reach installed: {client.version()}")
+    text = client.read(AGENT_REACH_TEST_URL)
+    if not text.strip():
+        print(f"[fail] Agent-Reach read {AGENT_REACH_TEST_URL} but got no text")
+        return 1
+    print(f"[ok] Agent-Reach: read {len(text)} characters from {AGENT_REACH_TEST_URL}")
+    return 0
+
+
 def run_check(config: AppConfig, *, use_claude: bool, use_search: bool) -> int:
     check_discord()
     sources = SAMPLE_SOURCES
+
+    if use_search and check_agent_reach(config):
+        return 1
 
     if use_search:
         with TavilyClient(
@@ -129,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             return run_check(config, use_claude=not args.search_only, use_search=not args.claude_only)
-    except (ClaudeError, TavilyError, DiscordError) as exc:
+    except (ClaudeError, TavilyError, DiscordError, AgentReachError) as exc:
         print(f"[fail] {type(exc).__name__}: {exc}")
         return 1
     return 2

@@ -39,9 +39,16 @@ class TavilySettings(_Strict):
     timeout_seconds: int = 30
 
 
+class AgentReachSettings(_Strict):
+    enabled: bool = True
+    binary: str | None = None
+    timeout_seconds: int = 90
+
+
 class AppConfig(_Strict):
     claude: ClaudeSettings
     tavily: TavilySettings
+    agent_reach: AgentReachSettings = AgentReachSettings()
 
 
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AppConfig:
