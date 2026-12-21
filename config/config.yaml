@@ -1,0 +1,25 @@
+# Settings for the research agent. Secrets live in .env (locally) or in
+# GitHub Actions secrets, never here.
+
+claude:
+  # Path or name of the Claude Code executable. Leave empty to use CLAUDE_BIN
+  # from the environment, or `claude` on PATH.
+  binary:
+  # Smaller, faster model for filtering and triage.
+  filter:
+    model: claude-haiku-5-5
+    effort: low
+  # Stronger model for analysis and ranking. Switch to claude-opus-5-5 if the
+  # quality is worth the extra subscription usage.
+  analysis:
+    model: claude-sonnet-5-5
+    effort: medium
+  timeout_seconds: 300
+  # Hard cap on `claude -p` calls in one run, retries included.
+  max_calls_per_run: 20
+
+tavily:
+  # basic = 1 credit, advanced = 2 credits. Free plan: 1,000 credits a month.
+  search_depth: basic
+  max_results: 5
+  timeout_seconds: 30

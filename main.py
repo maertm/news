@@ -1,0 +1,124 @@
+"""Entry point for the research agent.
+
+Milestone 1 provides one command:
+
+    python main.py check                 # Tavily search + Claude summary
+    python main.py check --claude-only   # skip Tavily (no credits used)
+    python main.py check --search-only   # skip Claude
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+
+from ai.claude_cli import ClaudeCLI, ClaudeError
+from ai.schemas import ConnectionCheck
+from research.search import SearchResult, TavilyClient, TavilyError
+from utils.config import AppConfig, load_config
+from utils.logger import setup_logging
+
+log = logging.getLogger("main")
+
+CHECK_QUERY = "artificial intelligence"
+
+SAMPLE_SOURCES = [
+    SearchResult(
+        title="Sample: city council approves new cycling lanes",
+        url="https://example.com/cycling",
+        content="The council voted 7-2 on Monday to build 12 km of protected cycling lanes by 2028.",
+    ),
+    SearchResult(
+        title="Sample: library extends weekend opening hours",
+        url="https://example.com/library",
+        content="From March the central library will open until 8 pm on Saturdays and Sundays.",
+    ),
+]
+
+
+def run_check(config: AppConfig, *, use_claude: bool, use_search: bool) -> int:
+    sources = SAMPLE_SOURCES
+
+    if use_search:
+        with TavilyClient(
+            os.environ.get("TAVILY_API_KEY", ""), timeout_seconds=config.tavily.timeout_seconds
+        ) as tavily:
+            response = tavily.search(CHECK_QUERY, topic="news", time_range="day", max_results=3)
+        print(f"[ok] Tavily: {len(response.results)} results, {response.credits_used} credit(s) used")
+        for r in response.results:
+            print(f"     - {r.title} <{r.url}>")
+        if not response.results:
+            print("[fail] Tavily returned no results")
+            return 1
+        sources = response.results
+
+    if not use_claude:
+        return 0
+
+    claude = ClaudeCLI(
+        config.claude.binary,
+        timeout_seconds=config.claude.timeout_seconds,
+        max_calls=config.claude.max_calls_per_run,
+    )
+    method = claude.require_subscription()
+    print(f"[ok] Claude Code auth method: {method} (subscription)")
+
+    # Claude sees source IDs only; code maps the IDs back to URLs afterwards.
+    by_id = {f"S{i}": s for i, s in enumerate(sources, start=1)}
+    payload = [
+        {"id": sid, "title": s.title, "published": s.published_date, "text": s.content[:1500]}
+        for sid, s in by_id.items()
+    ]
+    choice = config.claude.filter
+    result = claude.call(
+        prompt="Summarise each source on standard input. Cite each by its id.",
+        system="You summarise news sources for a research digest. Be factual and neutral.",
+        input_text=json.dumps(payload, ensure_ascii=False, indent=1),
+        output_model=ConnectionCheck,
+        model=choice.model,
+        effort=choice.effort,
+    )
+    s = result.stats
+    print(
+        f"[ok] Claude: structured output validated ({s.model}, {s.attempts} attempt(s), "
+        f"tokens: {s.input_tokens} in + {s.cache_read_tokens + s.cache_creation_tokens} cached in"
+        f" / {s.output_tokens} out, {s.duration_ms / 1000:.1f}s)"
+    )
+
+    unknown = [item.source_id for item in result.data.items if item.source_id not in by_id]
+    for item in result.data.items:
+        if item.source_id in by_id:
+            print(f"     - [{item.source_id}] {item.headline}\n       {item.summary}\n       {by_id[item.source_id].url}")
+    if unknown:
+        print(f"[fail] Claude cited unknown source IDs: {unknown}")
+        return 1
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Local AI research agent")
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check", help="Milestone 1: prove Claude and Tavily connections work")
+    group = check.add_mutually_exclusive_group()
+    group.add_argument("--claude-only", action="store_true", help="skip Tavily and use built-in sample text")
+    group.add_argument("--search-only", action="store_true", help="skip Claude")
+    parser.add_argument("--log-level", default="INFO")
+    args = parser.parse_args(argv)
+
+    setup_logging(args.log_level)
+    config = load_config()
+
+    try:
+        if args.command == "check":
+            return run_check(config, use_claude=not args.search_only, use_search=not args.claude_only)
+    except (ClaudeError, TavilyError) as exc:
+        print(f"[fail] {type(exc).__name__}: {exc}")
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
