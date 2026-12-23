@@ -182,14 +182,31 @@ def deliver(
     return posted
 
 
+def webhooks_ready(topics: list[Topic], webhooks: dict[str, tuple[str, str]]) -> bool:
+    """Check every topic has somewhere to post, before any credits are used."""
+    ready = True
+    for topic in topics:
+        name, url = webhooks[topic.slug]
+        if not url:
+            print(f"[fail] {topic.name}: {name} is not set, and neither is the main channel's {discord_webhook.ENV_VAR}")
+            ready = False
+        elif not discord_webhook.is_webhook_url(url):
+            print(f"[fail] {topic.name}: {name} does not look like a Discord webhook URL")
+            ready = False
+        elif topic.webhook and name != topic.webhook:
+            print(f"[note] {topic.name}: {topic.webhook} is not set, so it posts to the main channel")
+    if not ready:
+        print(f"       {discord_webhook.SETUP_HINT}")
+    return ready
+
+
 def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run: bool = False) -> int:
     started = time.monotonic()
     tz = ZoneInfo(config.research.timezone)
     now = datetime.now(timezone.utc)
     report_date = now.astimezone(tz).strftime("%a %d %b %Y")
-    webhook_url = os.environ.get(discord_webhook.ENV_VAR, "")
-    if not dry_run and not webhook_url:
-        print(f"[fail] {discord_webhook.ENV_VAR} is not set. {discord_webhook.SETUP_HINT}")
+    webhooks = {t.slug: discord_webhook.webhook_for(t) for t in topics}
+    if not dry_run and not webhooks_ready(topics, webhooks):
         return 1
 
     claude = ClaudeCLI(config.claude.binary, timeout_seconds=config.claude.timeout_seconds,
@@ -242,7 +259,8 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
                     try:
                         outcome.posted_messages = deliver(
                             topic, outcome.findings, finding_ids, config=config, db=db, run_id=run_id,
-                            mode=mode, report_date=report_date, webhook_url=webhook_url, snow=outcome.snow,
+                            mode=mode, report_date=report_date, webhook_url=webhooks[topic.slug][1],
+                            snow=outcome.snow,
                         )
                     except discord_webhook.DiscordError as exc:
                         errors.append(exc)
@@ -254,7 +272,8 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
 
         if stopped and not dry_run:
             discord_webhook.post_notice(
-                webhook_url,
+                # The main channel, or the first topic's if there isn't one.
+                os.environ.get(discord_webhook.ENV_VAR, "").strip() or webhooks[topics[0].slug][1],
                 "Research run paused: the Claude usage limit (or this run's call cap) was reached. "
                 "Progress is saved and the next scheduled run will carry on.",
                 config.discord.username,

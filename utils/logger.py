@@ -9,12 +9,16 @@ import sys
 SECRET_ENV_VARS = ("TAVILY_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "DISCORD_WEBHOOK_URL", "ANTHROPIC_API_KEY")
 
 
+def is_secret(name: str) -> bool:
+    """True for the secrets above and every topic's own webhook (DISCORD_WEBHOOK_...)."""
+    return name in SECRET_ENV_VARS or name.startswith("DISCORD_WEBHOOK")
+
+
 class RedactSecrets(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        for name in SECRET_ENV_VARS:
-            value = os.environ.get(name)
-            if value and len(value) >= 8 and value in message:
+        for name, value in os.environ.items():
+            if is_secret(name) and len(value) >= 8 and value in message:
                 message = message.replace(value, f"<{name}>")
         record.msg, record.args = message, None
         return True

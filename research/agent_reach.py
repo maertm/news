@@ -22,12 +22,12 @@ import subprocess
 from typing import Any
 from urllib.parse import urlparse
 
-from utils.logger import SECRET_ENV_VARS
+from utils.logger import is_secret
 
 log = logging.getLogger(__name__)
 
 # Our own credentials are none of a third-party tool's business.
-_HIDDEN_ENV_VARS = (*SECRET_ENV_VARS, "ANTHROPIC_AUTH_TOKEN")
+_HIDDEN_ENV_VARS = ("ANTHROPIC_AUTH_TOKEN",)   # besides everything `is_secret` covers
 
 
 class AgentReachError(RuntimeError):
@@ -47,7 +47,7 @@ class AgentReachClient:
         self.timeout_seconds = timeout_seconds
 
     def _env(self) -> dict[str, str]:
-        return {k: v for k, v in os.environ.items() if k not in _HIDDEN_ENV_VARS}
+        return {k: v for k, v in os.environ.items() if not is_secret(k) and k not in _HIDDEN_ENV_VARS}
 
     def run(self, *args: str) -> Any:
         """Run one Agent-Reach command and return its `result`."""

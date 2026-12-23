@@ -47,7 +47,7 @@ storage:
   database: data/agent.db        # on GitHub this is saved to the `state` branch after each run
 
 discord:
-  username: Research Agent
+  username: WuBob BottBoy
   max_retries: 3
   # Article pictures: thumbnail (small, beside the text) when the article has
   # a preview image; large (full width under the text); or none.

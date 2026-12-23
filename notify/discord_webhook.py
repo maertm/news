@@ -4,12 +4,14 @@
 `build_report` / `post_message` post reports, split to Discord's limits, with
 mentions disabled and retries for rate limits and server errors.
 
-The webhook URL contains its own secret token, so it is treated like a
-password: it lives in DISCORD_WEBHOOK_URL and never appears in output or logs.
+A webhook URL contains its own secret token, so it is treated like a
+password: it lives in DISCORD_WEBHOOK_URL (the main channel) or in the secret
+a topic names in topics.yaml, and never appears in output or logs.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 
@@ -21,8 +23,8 @@ ENV_VAR = "DISCORD_WEBHOOK_URL"
 
 SETUP_HINT = (
     "Create one in Discord: Server Settings > Integrations > Webhooks > New Webhook, "
-    "pick the channel, then Copy Webhook URL. Add it as the GitHub Actions secret "
-    f"{ENV_VAR} (and to .env for local runs)."
+    "pick the channel, then Copy Webhook URL. Add it as a GitHub Actions secret (and to .env for "
+    f"local runs): {ENV_VAR} for the main channel, or the topic's own secret name for that topic only."
 )
 
 _WEBHOOK_URL = re.compile(
@@ -34,6 +36,20 @@ class DiscordError(RuntimeError):
     """The Discord webhook is missing, malformed or rejected."""
 
 
+def webhook_for(topic) -> tuple[str, str]:
+    """The secret this topic posts through, and the URL in it: the topic's own
+    webhook if that is set, otherwise the main channel. The URL is empty if neither is."""
+    for name in (topic.webhook, ENV_VAR):
+        url = os.environ.get(name, "").strip() if name else ""
+        if url:
+            return name, url
+    return topic.webhook or ENV_VAR, ""
+
+
+def is_webhook_url(url: str) -> bool:
+    return bool(_WEBHOOK_URL.match(url.strip()))
+
+
 @dataclass(frozen=True)
 class WebhookInfo:
     name: str
@@ -43,12 +59,13 @@ class WebhookInfo:
 def check_webhook(
     url: str,
     *,
+    name: str = ENV_VAR,
     timeout_seconds: float = 15,
     transport: httpx.BaseTransport | None = None,
 ) -> WebhookInfo:
-    """Confirm the webhook exists without posting to it."""
-    if not _WEBHOOK_URL.match(url.strip()):
-        raise DiscordError(f"{ENV_VAR} does not look like a Discord webhook URL. {SETUP_HINT}")
+    """Confirm the webhook exists without posting to it. `name` is the secret it came from."""
+    if not is_webhook_url(url):
+        raise DiscordError(f"{name} does not look like a Discord webhook URL. {SETUP_HINT}")
     try:
         with httpx.Client(timeout=timeout_seconds, transport=transport) as client:
             response = client.get(url.strip())
@@ -56,11 +73,11 @@ def check_webhook(
         raise DiscordError(f"Could not reach Discord: {type(exc).__name__}") from exc
     if response.status_code in (401, 403, 404):
         raise DiscordError(
-            f"Discord rejected the webhook (HTTP {response.status_code}): it was deleted or the URL is wrong. "
+            f"Discord rejected the webhook in {name} (HTTP {response.status_code}): it was deleted or the URL is wrong. "
             + SETUP_HINT
         )
     if response.status_code != 200:
-        raise DiscordError(f"Discord returned HTTP {response.status_code} for the webhook")
+        raise DiscordError(f"Discord returned HTTP {response.status_code} for the webhook in {name}")
     data = response.json()
     return WebhookInfo(name=str(data.get("name", "")), channel_id=str(data.get("channel_id", "")))
 
@@ -305,8 +322,8 @@ def post_message(
     import time
 
     sleep = sleep or time.sleep
-    if not _WEBHOOK_URL.match(url.strip()):
-        raise DiscordError(f"{ENV_VAR} does not look like a Discord webhook URL. {SETUP_HINT}")
+    if not is_webhook_url(url):
+        raise DiscordError(f"The webhook secret does not look like a Discord webhook URL. {SETUP_HINT}")
     params = {"wait": "true"}
     if "components" in payload:
         params["with_components"] = "true"   # Discord ignores a webhook's components without this

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "config" / "config.yaml"
@@ -17,8 +18,9 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class _Strict(BaseModel):
-    # Reject unknown keys so a typo in the YAML fails loudly.
-    model_config = ConfigDict(extra="forbid")
+    # Reject unknown keys so a typo in the YAML fails loudly. Errors leave out the
+    # value, in case a webhook address or key was pasted into a file by mistake.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class ModelChoice(_Strict):
@@ -111,6 +113,20 @@ class Topic(_Strict):
     snow_report: Literal["hakuba"] | None = None
     # Use the smaller Claude model (claude.filter in config.yaml) for this topic.
     light_analysis: bool = False
+    # The channel to post to: the NAME of the secret holding its webhook URL.
+    # Without one, or while that secret isn't set, the topic posts to the main
+    # channel (DISCORD_WEBHOOK_URL).
+    webhook: str | None = None
+
+    @field_validator("webhook")
+    @classmethod
+    def _webhook_is_a_secret_name(cls, value: str | None) -> str | None:
+        # The prefix also marks it as a secret for utils/logger.py.
+        if value is not None and not re.fullmatch(r"DISCORD_WEBHOOK_[A-Z0-9_]+", value):
+            raise ValueError(
+                "webhook must be the name of a secret, such as DISCORD_WEBHOOK_SNOW (capitals, digits and "
+                "underscores), never the webhook address itself")
+        return value
 
 
 class TopicsFile(_Strict):

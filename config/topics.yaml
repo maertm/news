@@ -15,11 +15,17 @@
 # snow_report        optional: "hakuba" starts the report with yesterday's measured snowfall
 #                    (read by code: no Tavily credits, no Claude)
 # light_analysis     optional: true uses the smaller Claude model for this topic
+# webhook            optional: the channel to post to, given as the NAME of the GitHub secret that
+#                    holds its webhook URL (never the URL itself). Topics can share a name to
+#                    share a channel. Until that secret exists, the topic posts to the main
+#                    channel (DISCORD_WEBHOOK_URL). A new name must also be added to the two
+#                    workflow files; see "Separate channels" in CREDENTIALS.md.
 
 topics:
   - slug: ai
     name: Artificial Intelligence
     enabled: true
+    webhook: DISCORD_WEBHOOK_AI
     description: >
       Significant developments in artificial intelligence: new models and
       capabilities, major product launches, research results, funding and
@@ -40,6 +46,7 @@ topics:
   - slug: au-economy
     name: Australian Economy
     enabled: true
+    webhook: DISCORD_WEBHOOK_AU_ECONOMY
     description: >
       Significant developments in the Australian economy, with official and
       primary sources preferred. Counts:
@@ -120,6 +127,7 @@ topics:
   - slug: st-albans-park
     name: St Albans Park, Geelong
     enabled: true
+    webhook: DISCORD_WEBHOOK_ST_ALBANS_PARK
     description: >
       Local news and happenings in St Albans Park, a suburb of Geelong,
       Victoria, Australia, and in its neighbouring suburbs (such as
@@ -212,6 +220,7 @@ topics:
   - slug: hakuba-snow
     name: Hakuba Snow
     enabled: true
+    webhook: DISCORD_WEBHOOK_HAKUBA_SNOW
     snow_report: hakuba
     light_analysis: true
     description: >

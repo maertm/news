@@ -40,11 +40,12 @@ def test_secrets_are_not_passed_to_agent_reach(client, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "secret-token-123")
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-secret-123")
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1/x")
+    monkeypatch.setenv("DISCORD_WEBHOOK_SNOW", "https://discord.com/api/webhooks/2/y")
     fake = FakeRun(json.dumps({"ok": True, "result": "text"}))
     monkeypatch.setattr(agent_reach.subprocess, "run", fake)
     client.read("https://example.com")
     env = fake.calls[0][1]["env"]
-    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "TAVILY_API_KEY", "DISCORD_WEBHOOK_URL"):
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "TAVILY_API_KEY", "DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_SNOW"):
         assert name not in env
 
 

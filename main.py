@@ -46,15 +46,32 @@ SAMPLE_SOURCES = [
 
 
 def check_discord() -> int:
-    """Report whether the Discord webhook is configured and valid. Posts nothing."""
-    url = os.environ.get(discord_webhook.ENV_VAR, "")
-    if not url:
-        print(f"[needed] Discord: {discord_webhook.ENV_VAR} is not set. It is required from Milestone 3 "
-              f"(posting reports).\n         {discord_webhook.SETUP_HINT}")
-        return 0
-    info = discord_webhook.check_webhook(url)
-    print(f"[ok] Discord: webhook '{info.name}' found (channel {info.channel_id}); nothing was posted")
-    return 0
+    """Show which webhook each enabled topic posts through, and whether it works. Posts nothing."""
+    failed = needed = False
+    checked: dict[str, str] = {}   # URL -> result, so a shared webhook is checked once
+    for topic in load_topics():
+        if not topic.enabled:
+            continue
+        name, url = discord_webhook.webhook_for(topic)
+        if not url:
+            print(f"[needed] Discord: {topic.name} has no webhook: {name} is not set")
+            needed = True
+            continue
+        if url not in checked:
+            try:
+                info = discord_webhook.check_webhook(url, name=name)
+                checked[url] = f"webhook '{info.name}' (channel {info.channel_id}), from {name}"
+            except DiscordError as exc:
+                print(f"[fail] Discord: {exc}")
+                checked[url] = ""
+                failed = True
+        if checked[url]:
+            fallback = f"; {topic.webhook} is not set, so this is the main channel" if topic.webhook not in (None, name) else ""
+            print(f"[ok] Discord: {topic.name} -> {checked[url]}{fallback}")
+    if needed:
+        print(f"         {discord_webhook.SETUP_HINT}")
+    print("     Nothing was posted")
+    return 1 if failed else 0
 
 
 def check_agent_reach(config: AppConfig) -> int:
@@ -72,7 +89,8 @@ def check_agent_reach(config: AppConfig) -> int:
 
 
 def run_check(config: AppConfig, *, use_claude: bool, use_search: bool) -> int:
-    check_discord()
+    if check_discord():
+        return 1
     sources = SAMPLE_SOURCES
 
     if use_search and check_agent_reach(config):

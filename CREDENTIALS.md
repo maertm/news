@@ -55,7 +55,7 @@ Next to **Text Channels**, click **+**, name the channel something like `researc
 1. Hover over the channel and click the **gear icon** (Edit Channel).
 2. Open **Integrations**, then **Webhooks**. Click **New Webhook**, or **Create Webhook** if this is the channel's first one.
 3. Click the new webhook to expand it:
-   - **Name:** `Research Agent`. This is the name shown on each post.
+   - **Name:** something that identifies the channel, such as `Research reports`. The connection check shows this name. Posts use the `username` in [config/config.yaml](config/config.yaml) instead.
    - **Channel:** check it is `#research-reports`.
    - Optionally, upload an avatar picture.
 4. Click **Save Changes**, then **Copy Webhook URL**. The URL looks like `https://discord.com/api/webhooks/1234567890/AbC...`.
@@ -66,9 +66,31 @@ Create a secret named `DISCORD_WEBHOOK_URL` and paste the URL as its value.
 ### e. Check it
 Run **Actions → Connection check**. The log should show:
 ```
-[ok] Discord: webhook 'Research Agent' found (channel …); nothing was posted
+[ok] Discord: Artificial Intelligence -> webhook 'Research reports' (channel …), from DISCORD_WEBHOOK_URL; …
 ```
 If the secret isn't set, the run summary marks it as **missing** and the log shows `[needed] Discord: …`.
+
+### Separate channels for topics (optional)
+Each topic can post to its own channel. For each one:
+1. Create a webhook in that channel, as in step c.
+2. On GitHub, add its URL as a secret with the name in this table:
+
+   | Topic | Secret name |
+   |---|---|
+   | Artificial Intelligence | `DISCORD_WEBHOOK_AI` |
+   | Australian Economy | `DISCORD_WEBHOOK_AU_ECONOMY` |
+   | St Albans Park, Geelong | `DISCORD_WEBHOOK_ST_ALBANS_PARK` |
+   | Hakuba Snow | `DISCORD_WEBHOOK_HAKUBA_SNOW` |
+
+3. Run **Connection check** to see which channel each topic will use.
+
+Add only the ones you want. A topic whose secret isn't set keeps posting to the main channel, `DISCORD_WEBHOOK_URL`.
+
+**To put two topics in one channel**, give them the same `webhook` name in [config/topics.yaml](config/topics.yaml).
+
+**To use a new name**, such as for a new topic, set `webhook` in `topics.yaml`. The name must start with `DISCORD_WEBHOOK_`. Then add the same line beside the others in both [research.yml](.github/workflows/research.yml) and [connection-check.yml](.github/workflows/connection-check.yml), because GitHub only passes on secrets that are listed there. The tests fail if one is missed.
+
+Never put the webhook URL itself in `topics.yaml`.
 
 ### If the URL ever leaks
 Anyone with the URL can post into that channel. In **Edit Channel → Integrations → Webhooks**, delete the webhook. The old URL stops working immediately. Then create a new webhook and update the GitHub secret.

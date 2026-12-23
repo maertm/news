@@ -11,6 +11,8 @@ On GitHub: go to **Actions → Research run → Run workflow**.
 - Untick it to post to your Discord channel.
 - Leave **topic** empty to run all enabled topics, or enter a slug such as `ai`.
 
+Each topic can post to its own channel: `webhook` in [config/topics.yaml](config/topics.yaml) names the GitHub secret that holds that channel's webhook URL. A topic whose secret isn't set posts to the main channel (`DISCORD_WEBHOOK_URL`). See [Separate channels](CREDENTIALS.md#separate-channels-for-topics-optional). The usage-limit notice always goes to the main channel.
+
 Each run does the following for each topic:
 1. **Plan:** builds the topic's searches (`searches_per_topic`, 3 Tavily credits by default).
 2. **Collect:** runs the searches on Tavily, covering the last 7 days.
@@ -45,7 +47,7 @@ There's no browser login on a runner. Claude Code reads `CLAUDE_CODE_OAUTH_TOKEN
 Do **not** add `ANTHROPIC_API_KEY`. If it is set, Claude Code uses it instead of the subscription and bills per token. The agent strips it from Claude's environment anyway.
 
 ### 2. Run the check
-Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, an Agent-Reach page read, the Tavily results, and Claude's summaries with their source links. It also prints a Discord line: `[needed]` if the webhook isn't set yet, or `[ok]` if it is. The webhook is checked with a read-only request, so nothing is posted.
+Open **Actions → Connection check → Run workflow**. A passing run prints `auth method: oauth_token (subscription)`, an Agent-Reach page read, the Tavily results, and Claude's summaries with their source links. It also prints a Discord line for each topic, showing which webhook and channel it posts to: `[ok]` if it works, `[needed]` if none is set, or `[fail]` if Discord rejects it. Webhooks are checked with a read-only request, so nothing is posted.
 
 ## Running locally
 
