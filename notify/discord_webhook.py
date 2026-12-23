@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from research.snow import RESORTS_URL, STATIONS_URL, ResortSnow, SnowReport
+
 ENV_VAR = "DISCORD_WEBHOOK_URL"
 
 SETUP_HINT = (
@@ -65,15 +67,27 @@ def check_webhook(
 
 # ------------------------------------------------------------------ reports
 #
-# Discord limits: 10 embeds and 6,000 embed characters per message; embed
-# title 256, description 4,096, 25 fields, field value 1,024.
+# A report is one card (a Components V2 container) listing every finding, each
+# with its own picture. Discord allows 4,000 characters of text and 40
+# components per message, so a long report carries on in a second message.
+# https://discord.com/developers/docs/components/reference
 
-MAX_EMBEDS_PER_MESSAGE = 10
-MAX_EMBED_CHARS_PER_MESSAGE = 5800   # 6,000 with headroom
+MAX_TEXT_PER_MESSAGE = 3900          # 4,000 with headroom
+MAX_COMPONENTS_PER_MESSAGE = 40
+MAX_LINK_URL = 1000                  # longer URLs would crowd out the text
+MAX_SOURCES_SHOWN = 6
 NO_MENTIONS = {"parse": []}          # never ping @everyone, roles or users
 
-_COLOURS = {"header": 0x5865F2, "High": 0xE67E22, "Medium": 0x3498DB, "Low": 0x95A5A6}
+_IS_COMPONENTS_V2 = 1 << 15
+_SECTION, _TEXT, _THUMBNAIL, _GALLERY, _SEPARATOR, _CONTAINER = 9, 10, 11, 12, 14, 17
+_ACCENT = 0x5865F2
 _CATEGORY_LABELS = {"recent": "Recent", "upcoming": "Upcoming", "trending": "Trending"}
+
+
+@dataclass(frozen=True)
+class ReportMessage:
+    payload: dict
+    finding_count: int               # findings shown in this message, in report order
 
 
 def _clip(text: str, limit: int) -> str:
@@ -88,79 +102,174 @@ def _confidence_label(finding) -> str:
     return label
 
 
-def finding_embed(finding, image_style: str = "thumbnail") -> dict:
+def _link(text: str, url: str) -> str:
+    """A Markdown link; brackets that would end it early are replaced."""
+    text = text.replace("[", "(").replace("]", ")")
+    if len(url) > MAX_LINK_URL:
+        return text
+    return f"[{text}]({url.replace('(', '%28').replace(')', '%29')})"
+
+
+def _source_line(sources, linked: int, limit: int = 700) -> str:
+    """The sources by name. The headline already links to the first one, so only
+    the next `linked` get links of their own, and only while the line stays short."""
+    line = sources[0].domain
+    for i, s in enumerate(sources[1:MAX_SOURCES_SHOWN], start=1):
+        link = _link(s.domain, s.url)
+        line += ", " + (link if i <= linked and len(line) + len(link) <= limit else s.domain)
+    return line
+
+
+def finding_text(finding, linked_sources: int = MAX_SOURCES_SHOWN) -> str:
     d = finding.draft
-    description = f"{d.summary.strip()}\n\n**Why it matters:** {d.why_it_matters.strip()}"
-    if finding.notes:
-        description += f"\n\n_Note: {', '.join(finding.notes)}._"
-    sources = "\n".join(f"[{s.domain}]({s.url})" for s in finding.sources[:6])
-    fields = [
-        {"name": "Category", "value": _CATEGORY_LABELS.get(d.category, d.category), "inline": True},
-        {"name": "Score", "value": f"{finding.total:.0f}/100 · {finding.importance}", "inline": True},
-        {"name": "Confidence", "value": _confidence_label(finding), "inline": True},
-        {"name": "Published", "value": d.published_date or "unknown", "inline": True},
-    ]
+    body = _clip(f"{d.summary.strip()}\n**Why it matters:** {d.why_it_matters.strip()}", 1500)
+    details = [f"Published {d.published_date or 'unknown'}"]
     if d.event_date:
-        fields.append({"name": "Event date", "value": d.event_date, "inline": True})
-    fields.append({"name": "Sources", "value": _clip(sources, 1024), "inline": False})
-    embed = {
-        "title": _clip(f"{finding.rank}. {d.headline}", 256),
-        "url": finding.primary_url,
-        "description": _clip(description, 1500),
-        "color": _COLOURS[finding.importance],
-        "fields": fields,
-    }
-    image = getattr(finding, "image_url", "")
-    if image and image_style == "thumbnail":
-        embed["thumbnail"] = {"url": image}
-    elif image and image_style == "large":
-        embed["image"] = {"url": image}
-    return embed
+        details.append(f"Event {d.event_date}")
+    details += finding.notes
+    details.append(_source_line(finding.sources, linked_sources))
+    return f"### {finding.rank}. {_link(_clip(d.headline, 256), finding.primary_url)}\n{body}\n-# {' · '.join(details)}"
 
 
-def header_embed(topic_name: str, mode_label: str, report_date: str, count: int) -> dict:
-    return {
-        "title": _clip(f"{topic_name} · {mode_label} research report", 256),
-        "description": f"{report_date} · {count} finding{'s' if count != 1 else ''}, "
-                       "ranked by relevance, significance, recency and trending evidence",
-        "color": _COLOURS["header"],
-    }
+def finding_components(
+    finding, image_style: str = "thumbnail", linked_sources: int = MAX_SOURCES_SHOWN,
+) -> list[dict]:
+    text = {"type": _TEXT, "content": finding_text(finding, linked_sources)}
+    image = {"media": {"url": finding.image_url}}
+    if finding.image_url and image_style == "thumbnail":
+        return [{"type": _SECTION, "components": [text], "accessory": {"type": _THUMBNAIL, **image}}]
+    if finding.image_url and image_style == "large":
+        return [text, {"type": _GALLERY, "items": [image]}]
+    return [text]
 
 
-def embed_chars(embed: dict) -> int:
-    total = len(embed.get("title", "")) + len(embed.get("description", ""))
-    total += sum(len(f["name"]) + len(f["value"]) for f in embed.get("fields", []))
-    total += len((embed.get("footer") or {}).get("text", ""))
-    return total
+def header_component(
+    topic_name: str, mode_label: str, report_date: str, count: int, snow: SnowReport | None = None,
+) -> dict:
+    title = _clip(f"{topic_name} · {mode_label} research report", 256)
+    counted = f" · {count} finding{'s' if count != 1 else ''}" if count or not snow else ""
+    return {"type": _TEXT, "content": f"## {title}\n{report_date}{counted}"}
 
 
-def pack_messages(embeds: list[dict], username: str) -> list[dict]:
-    """Split embeds into webhook payloads that respect Discord's per-message limits."""
-    messages: list[list[dict]] = [[]]
-    chars = 0
-    for embed in embeds:
-        size = embed_chars(embed)
-        current = messages[-1]
-        if current and (len(current) >= MAX_EMBEDS_PER_MESSAGE or chars + size > MAX_EMBED_CHARS_PER_MESSAGE):
-            messages.append([])
-            chars = 0
-        messages[-1].append(embed)
-        chars += size
-    return [{"username": username, "embeds": m, "allowed_mentions": NO_MENTIONS} for m in messages if m]
+def _resort_line(resort: ResortSnow) -> str:
+    details = [f"{resort.new_cm:g} cm new" if resort.new_cm is not None else "new snow not given"]
+    if resort.depth_cm is not None:
+        details.append(f"{resort.depth_cm:g} cm deep")
+    if resort.season_cm is not None:
+        details.append(f"{resort.season_cm:g} cm this season")
+    if resort.temperature_c is not None:
+        details.append(f"{resort.temperature_c:g} °C")
+    details += [text.lower() for text in (resort.weather, resort.surface, resort.status) if text]
+    return f"- **{resort.name}:** {' · '.join(details)} ({resort.updated:%a %H:%M})"
+
+
+def snow_text(report: SnowReport, small: str = "-# ") -> str:
+    """Yesterday's snowfall. `small` starts the sources line: Discord's small-text mark by default."""
+    lines = [f"### Snowfall for {report.day:%a} {report.day.day} {report.day:%b}"]
+    sources = []
+    if report.stations:
+        lines += [f"- **{s.name}:** {s.snowfall_cm:g} cm" for s in report.stations]
+        sources.append(f"villages: {_link('Japan Meteorological Agency', STATIONS_URL)}, midnight to midnight")
+    else:
+        lines.append("- The village weather stations couldn't be read")
+    # Resorts that aren't running may not keep their figures up to date, so the
+    # headline range comes from the open ones when there are any.
+    running = [r for r in report.resorts if r.is_open]
+    new = [r.new_cm for r in running or report.resorts if r.new_cm is not None]
+    if new:
+        spread = f"{max(new):g} cm" if min(new) == max(new) else f"{min(new):g} to {max(new):g} cm"
+        where = "at the open resorts" if running else "at the resorts, none of them open"
+        lines += ["", f"**On the mountain: {spread} new** {where}, from their latest reports"]
+    elif report.resorts:
+        lines += ["", "**On the mountain**"]
+    else:
+        lines += ["", "No resort has posted a current report."]
+    lines += [_resort_line(r) for r in report.resorts]
+    if report.resorts:
+        sources.append(f"resorts: {_link('Hakuba Valley', RESORTS_URL)}, times are Japan time")
+        if report.no_report:
+            lines.append(f"- No current report: {', '.join(report.no_report)}")
+    return "\n".join([*lines, f"{small}Sources: {'; '.join(sources)}"])
+
+
+def _walk(components: list[dict]):
+    for c in components:
+        yield c
+        yield from _walk(c.get("components", []))
+        if "accessory" in c:
+            yield c["accessory"]
+
+
+def text_length(components: list[dict]) -> int:
+    return sum(len(c.get("content", "")) for c in _walk(components))
+
+
+def component_count(components: list[dict]) -> int:
+    return sum(1 for _ in _walk(components))
+
+
+def _message(components: list[dict], finding_count: int, username: str) -> ReportMessage:
+    return ReportMessage(
+        payload={
+            "username": username,
+            "flags": _IS_COMPONENTS_V2,
+            "components": [{"type": _CONTAINER, "accent_color": _ACCENT, "components": components}],
+            "allowed_mentions": NO_MENTIONS,
+        },
+        finding_count=finding_count,
+    )
+
+
+def _pack(top: list[dict], blocks: list[list[dict]], username: str) -> list[ReportMessage]:
+    """One card if everything fits, otherwise as few as Discord's limits allow."""
+    messages: list[ReportMessage] = []
+    card, count = top, 0
+    for block in blocks:
+        longer = [*card, {"type": _SEPARATOR}, *block]
+        if (text_length(longer) > MAX_TEXT_PER_MESSAGE
+                or component_count(longer) + 1 > MAX_COMPONENTS_PER_MESSAGE):   # + 1 for the container
+            messages.append(_message(card, count, username))
+            card, count = block, 1
+        else:
+            card, count = longer, count + 1
+    messages.append(_message(card, count, username))
+    return messages
 
 
 def build_report(
     topic_name: str, mode_label: str, report_date: str, findings: list, username: str,
-    image_style: str = "thumbnail",
-) -> list[dict]:
-    embeds = [header_embed(topic_name, mode_label, report_date, len(findings))]
-    embeds += [finding_embed(f, image_style) for f in findings]
-    return pack_messages(embeds, username)
+    image_style: str = "thumbnail", snow: SnowReport | None = None,
+) -> list[ReportMessage]:
+    """The report in one message if possible. Any snowfall comes first, in the first message.
+
+    URLs count towards Discord's text limit, so a report that is slightly too
+    long first loses the links on its extra sources (their names stay). If that
+    isn't enough, it keeps every link and carries on in another message.
+    """
+    top = [header_component(topic_name, mode_label, report_date, len(findings), snow)]
+    if snow:
+        top += [{"type": _SEPARATOR}, {"type": _TEXT, "content": snow_text(snow)}]
+
+    def attempt(linked_sources: int) -> list[ReportMessage]:
+        return _pack(top, [finding_components(f, image_style, linked_sources) for f in findings], username)
+
+    full = attempt(MAX_SOURCES_SHOWN)
+    if len(full) == 1:
+        return full
+    shorter = (attempt(n) for n in range(MAX_SOURCES_SHOWN - 2, -1, -1))
+    return next((messages for messages in shorter if len(messages) == 1), full)
 
 
-def render_markdown(topic_name: str, mode_label: str, report_date: str, findings: list) -> str:
-    """The same report as plain Markdown, for dry runs and the GitHub run summary."""
+def render_markdown(
+    topic_name: str, mode_label: str, report_date: str, findings: list, snow: SnowReport | None = None,
+) -> str:
+    """The report as plain Markdown, for dry runs and the GitHub run summary.
+
+    Unlike the Discord post, it keeps category, score and confidence, which help
+    when tuning a topic's `min_score`."""
     lines = [f"## {topic_name} · {mode_label} research report ({report_date})", ""]
+    if snow:
+        lines += [snow_text(snow, small="\n"), ""]
     if not findings:
         lines.append("_No new findings met the minimum score._")
     for f in findings:
@@ -198,10 +307,13 @@ def post_message(
     sleep = sleep or time.sleep
     if not _WEBHOOK_URL.match(url.strip()):
         raise DiscordError(f"{ENV_VAR} does not look like a Discord webhook URL. {SETUP_HINT}")
+    params = {"wait": "true"}
+    if "components" in payload:
+        params["with_components"] = "true"   # Discord ignores a webhook's components without this
     with httpx.Client(timeout=30, transport=transport) as client:
         for attempt in range(max_retries + 1):
             try:
-                response = client.post(url.strip(), params={"wait": "true"}, json=payload)
+                response = client.post(url.strip(), params=params, json=payload)
             except httpx.HTTPError as exc:
                 if attempt == max_retries:
                     raise DiscordError(f"Could not reach Discord: {type(exc).__name__}") from exc

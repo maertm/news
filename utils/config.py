@@ -106,6 +106,11 @@ class Topic(_Strict):
     # If set, a result must mention at least one of these (in its title,
     # snippet or web address) or it is dropped before Claude sees it.
     require_any: list[str] = Field(default_factory=list)
+    # Start the report with yesterday's measured snowfall (research/snow.py).
+    # It uses no search credits or Claude calls, so it is posted even with no news.
+    snow_report: Literal["hakuba"] | None = None
+    # Use the smaller Claude model (claude.filter in config.yaml) for this topic.
+    light_analysis: bool = False
 
 
 class TopicsFile(_Strict):

@@ -19,7 +19,9 @@ Each run does the following for each topic:
    - **Paywalls:** pages marked paywalled (`isAccessibleForFree: false`) get only the publisher's summary and are never sent to Agent-Reach; the agent doesn't try to get around paywalls. When a free source covers the same story, it becomes the main link and is listed first; a finding with only paywalled sources is marked "paywalled".
 5. **Analyse:** one Claude call (Sonnet) groups the sources into distinct developments and scores relevance, significance and trending evidence. Claude cites source IDs and the code fills in the URLs.
 6. **Rank in code:** works out recency with gradual decay and counts independent publishers, then applies the category weights from the brief. Findings below the topic's `min_score`, and headlines too similar to ones already posted, are dropped. Up to `max_findings` remain.
-7. **Store and post:** saves to SQLite, then posts embeds to Discord with mentions disabled, split to Discord's limits and retried if rate-limited. A report is recorded once posted, so the same report is never posted twice.
+7. **Store and post:** saves to SQLite, then posts one message per topic to Discord: a single card listing every finding with its picture, dates and sources. Discord allows 4,000 characters per message, link addresses included, so a long report first drops the links on its extra sources (their names stay), then carries on in a second message. Category, score and confidence appear only in the run summary and dry runs. Mentions are disabled and rate-limited posts are retried. A report is recorded once posted, so the same report is never posted twice.
+
+**Hakuba Snow** (`hakuba-snow`) starts with yesterday's snowfall, which [research/snow.py](research/snow.py) reads by code, with no Tavily credits and no Claude. The village figures are measured by Japan Meteorological Agency stations, midnight to midnight Japan time. The mountain figures are each resort's own latest report on hakubavalley.com: new snow, depth, season total, temperature and conditions. Reports older than yesterday are left out. Each day's snowfall is posted once, even with no news, and even if the search or Claude fails. Snow news follows it, using one search and one call to the smaller Claude model.
 
 The database lives on the **`state` branch**. It is restored before each run and saved afterwards, even if the run failed, so anything already posted is never posted again. Don't merge or delete that branch.
 
@@ -66,6 +68,7 @@ The code decides what is searched and fetched. Claude only analyses the text it 
 |---|---|---|---|
 | **Tavily** ([research/search.py](research/search.py)) | Main planned searches, with date windows, domain filters and result counts set in code | 1 credit per basic search; 1,000 free a month | connection check |
 | **Agent-Reach** ([research/agent_reach.py](research/agent_reach.py)) | Free extra source: page reading (Jina Reader) as the fallback when Trafilatura fails, plus Exa web search, GitHub and YouTube. Only channels that need no login are used. | free, no key | connection check |
+| **Japan Meteorological Agency and hakubavalley.com** ([research/snow.py](research/snow.py)) | Yesterday's measured snowfall for the Hakuba Snow topic | free, no key | in use |
 | **Trafilatura** | First choice for extracting article text from pages | free, local | Milestone 2 |
 | **RSS feeds and official calendars** | Feeds and upcoming events | free | Milestone 2 and 5 |
 | **Claude WebSearch** | Follow-up searches to fill gaps, capped per run, with no WebFetch | your subscription limits | Milestone 5 |

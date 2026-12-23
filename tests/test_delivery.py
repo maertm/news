@@ -6,7 +6,7 @@ import pytest
 import pipeline
 from ai.schemas import FactorScores, FindingDraft
 from notify import discord_webhook
-from notify.discord_webhook import DiscordError, build_report, pack_messages, post_message
+from notify.discord_webhook import DiscordError, build_report, component_count, post_message, text_length
 from research.sources import Source
 from scoring.scoring import RankedFinding
 from storage.database import Database
@@ -41,28 +41,87 @@ TOPIC = Topic(slug="ai", name="Artificial Intelligence", description="d")
 
 # ------------------------------------------------------------- packing
 
-def test_report_disables_mentions_and_links_sources():
-    payloads = build_report("AI", "Daily", "Mon 21 Dec 2026", [finding(1)], "Research Agent")
-    assert len(payloads) == 1
-    p = payloads[0]
+def card(message):
+    """The components inside a report message's single card."""
+    (container,) = message.payload["components"]
+    assert container["type"] == 17
+    return container["components"]
+
+
+def texts(message):
+    return [c["content"] for block in card(message) for c in [block, *block.get("components", [])] if "content" in c]
+
+
+def test_report_is_one_card_with_mentions_disabled_and_sources_linked():
+    messages = build_report("AI", "Daily", "Mon 21 Dec 2026", [finding(1), finding(2)], "Research Agent")
+    assert len(messages) == 1 and messages[0].finding_count == 2
+    p = messages[0].payload
     assert p["allowed_mentions"] == {"parse": []}
-    assert p["embeds"][0]["title"].startswith("AI · Daily")
-    embed = p["embeds"][1]
-    assert embed["url"] == "https://news1.example/story"
-    assert "[news1.example](https://news1.example/story)" in embed["fields"][-1]["value"]
-    assert "single source" in embed["fields"][2]["value"]
+    assert p["flags"] == 32768 and "embeds" not in p and "content" not in p
+    header, first, second = texts(messages[0])
+    assert header.startswith("## AI · Daily") and "2 findings" in header
+    assert first.startswith("### 1. [Headline 1](https://news1.example/story)")
+    assert first.endswith("-# Published 2026-12-21 · news1.example")   # the headline is its link
+    assert second.startswith("### 2. [Headline 2]")
 
 
-def test_messages_respect_embed_count_and_character_limits():
-    many = [finding(i) for i in range(1, 15)]
-    payloads = build_report("AI", "Daily", "d", many, "R")
-    assert all(len(p["embeds"]) <= 10 for p in payloads)
-    assert sum(len(p["embeds"]) for p in payloads) == 15
+def test_report_leaves_out_score_category_and_confidence():
+    text = "\n".join(texts(build_report("AI", "Daily", "d", [finding(1)], "R")[0])).lower()
+    for word in ("score", "82", "/100", "category", "recent", "confidence", "single source"):
+        assert word not in text
 
-    big = [{"title": "x", "description": "y" * 2000} for _ in range(5)]
-    packed = pack_messages(big, "R")
-    assert all(sum(discord_webhook.embed_chars(e) for e in p["embeds"]) <= 6000 for p in packed)
-    assert [len(p["embeds"]) for p in packed] == [2, 2, 1]   # 2 x 2,001 chars fit under 5,800; 3 don't
+
+def test_notes_and_event_date_are_kept():
+    f = finding(1)
+    f.notes = ["paywalled", "speculative"]
+    f.draft.event_date = "2027-01-05"
+    assert "Event 2027-01-05 · paywalled · speculative" in texts(build_report("AI", "Daily", "d", [f], "R")[0])[1]
+
+
+def test_brackets_cannot_break_links():
+    f = finding(1, url="https://news1.example/a_(b)")
+    f.draft.headline = "[Update] Rates"
+    assert "[(Update) Rates](https://news1.example/a_%28b%29)" in texts(build_report("AI", "Daily", "d", [f], "R")[0])[1]
+
+
+def with_extra_source(f, url_length):
+    url = "https://extra.example/" + "x" * url_length
+    f.sources.append(Source(id="X", url=url, normalised_url=url, title="t", domain="extra.example", snippet="",
+                            published=NOW, search_score=1))
+    return f
+
+
+def test_extra_sources_are_linked():
+    text = texts(build_report("AI", "Daily", "d", [with_extra_source(finding(1), 3)], "R")[0])[1]
+    assert text.endswith("news1.example, [extra.example](https://extra.example/xxx)")
+
+
+def test_long_report_drops_extra_links_before_using_a_second_message():
+    findings = [with_extra_source(finding(i, summary="y" * 500), 300) for i in range(1, 6)]
+    messages = build_report("AI", "Daily", "d", findings, "R")
+    assert len(messages) == 1 and messages[0].finding_count == 5
+    for text in texts(messages[0])[1:]:
+        assert text.endswith("example, extra.example")       # still named
+        assert "](https://news" in text                      # headline still linked
+
+
+def test_links_are_kept_when_dropping_them_would_not_save_a_message():
+    findings = [with_extra_source(finding(i, summary="y" * 1400), 300) for i in range(1, 6)]
+    messages = build_report("AI", "Daily", "d", findings, "R")
+    assert len(messages) > 1
+    assert all("[extra.example](" in t for m in messages for t in texts(m) if t.startswith("###"))
+
+
+@pytest.mark.parametrize("summary", ["Summary.", "y" * 700, "z" * 3000])
+def test_messages_respect_discord_limits(summary):
+    many = [finding(i, summary=summary) for i in range(1, 21)]
+    for f in many:
+        f.sources[0].image_url = "https://cdn.example/pic.jpg"
+    messages = build_report("AI", "Daily", "d", many, "R")
+    assert len(messages) > 1 and sum(m.finding_count for m in messages) == 20
+    for m in messages:
+        assert text_length(m.payload["components"]) <= 4000
+        assert component_count(m.payload["components"]) <= 40
 
 
 # ------------------------------------------------------------- posting
@@ -80,6 +139,14 @@ def test_post_retries_rate_limit_then_succeeds():
     message_id = post_message(URL, {"content": "hi"}, transport=httpx.MockTransport(handler), sleep=slept.append)
     assert message_id == "999" and slept == [0.5] and len(calls) == 2
     assert calls[0].url.params["wait"] == "true"
+    assert "with_components" not in calls[0].url.params
+
+
+def test_post_asks_discord_to_show_components():
+    calls = []
+    transport = httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(200, json={"id": "1"}))
+    post_message(URL, build_report("AI", "Daily", "d", [finding(1)], "R")[0].payload, transport=transport)
+    assert calls[0].url.params["with_components"] == "true"
 
 
 def test_post_raises_on_client_error_without_leaking_url():
@@ -130,7 +197,7 @@ def test_findings_marked_delivered_per_message(tmp_path, monkeypatch):
         pipeline.deliver(TOPIC, findings, ids, config=config(), db=db, run_id=run_id,
                          mode="daily", report_date="d", webhook_url=URL)
     delivered = {r[0] for r in db.conn.execute("SELECT headline FROM findings WHERE delivered_at IS NOT NULL")}
-    first_message_findings = len(flaky.calls[0]["embeds"]) - 1
+    first_message_findings = build_report(TOPIC.name, "Daily", "d", findings, "R")[0].finding_count
     assert len(delivered) == first_message_findings
     assert 0 < first_message_findings < 6
     db.close()
@@ -138,26 +205,29 @@ def test_findings_marked_delivered_per_message(tmp_path, monkeypatch):
 
 # --------------------------------------------------------------- images
 
-def test_thumbnail_is_default_when_article_has_an_image():
-    f = finding(1)
-    f.sources[0].image_url = "https://cdn.example/pic.jpg"
-    embed = build_report("AI", "Daily", "d", [f], "R")[0]["embeds"][1]
-    assert embed["thumbnail"] == {"url": "https://cdn.example/pic.jpg"}
-    assert "image" not in embed
+def test_each_article_keeps_its_own_thumbnail():
+    findings = [finding(1), finding(2)]
+    for f in findings:
+        f.sources[0].image_url = f"https://cdn.example/{f.rank}.jpg"
+    sections = [c for c in card(build_report("AI", "Daily", "d", findings, "R")[0]) if c["type"] == 9]
+    assert [s["accessory"] for s in sections] == [
+        {"type": 11, "media": {"url": f"https://cdn.example/{n}.jpg"}} for n in (1, 2)
+    ]
 
 
 def test_no_image_when_article_has_none():
-    embed = build_report("AI", "Daily", "d", [finding(1)], "R")[0]["embeds"][1]
-    assert "thumbnail" not in embed and "image" not in embed
+    # A section must have an accessory, so a finding without a picture is plain text.
+    assert [c["type"] for c in card(build_report("AI", "Daily", "d", [finding(1)], "R")[0])] == [10, 14, 10]
 
 
-@pytest.mark.parametrize("style, key", [("large", "image"), ("none", None)])
-def test_image_style_setting(style, key):
+@pytest.mark.parametrize("style, types", [("large", [10, 14, 10, 12]), ("none", [10, 14, 10])])
+def test_image_style_setting(style, types):
     f = finding(1)
     f.sources[0].image_url = "https://cdn.example/pic.jpg"
-    embed = build_report("AI", "Daily", "d", [f], "R", image_style=style)[0]["embeds"][1]
-    assert ("image" in embed) == (key == "image")
-    assert "thumbnail" not in embed
+    blocks = card(build_report("AI", "Daily", "d", [f], "R", image_style=style)[0])
+    assert [c["type"] for c in blocks] == types
+    if style == "large":
+        assert blocks[-1]["items"] == [{"media": {"url": "https://cdn.example/pic.jpg"}}]
 
 
 def test_image_falls_back_to_next_source():

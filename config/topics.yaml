@@ -12,6 +12,9 @@
 # search_topic       Tavily index: news (default) or general (also finds council/event pages)
 # searches           optional: Tavily searches per run for this topic (default 3, max 5)
 # max_sources        optional: sources fetched and sent to Claude (default 12)
+# snow_report        optional: "hakuba" starts the report with yesterday's measured snowfall
+#                    (read by code: no Tavily credits, no Claude)
+# light_analysis     optional: true uses the smaller Claude model for this topic
 
 topics:
   - slug: ai
@@ -202,3 +205,77 @@ topics:
       - quora.com
     max_findings: 5
     min_score: 35
+
+  # Yesterday's snowfall comes from the weather agency and the resorts, by code.
+  # The settings below only cover the snow news that follows it, and are kept
+  # light: one search and one call to the smaller Claude model per run.
+  - slug: hakuba-snow
+    name: Hakuba Snow
+    enabled: true
+    snow_report: hakuba
+    light_analysis: true
+    description: >
+      Snow-related happenings in the Hakuba Valley, Nagano, Japan (Hakuba and
+      Otari villages, and the resorts Happo-One, Goryu, Hakuba 47, Iwatake,
+      Tsugaike, Norikura, Cortina, Sanosaka, Kashimayari and Jiigatake). Counts:
+      CONDITIONS - major snowstorms or warm spells, record or unusually low
+      snow, and official heavy-snow or avalanche warnings.
+      SAFETY - avalanches, backcountry rescues and serious accidents.
+      ACCESS - road, rail, bus or lift closures and delays caused by snow, wind
+      or a lack of snow.
+      RESORTS - season opening and closing dates, terrain or lifts opening,
+      and new lifts or facilities.
+      EVENTS - ski and snowboard competitions, and snow or fire festivals.
+      Japan-wide snow news counts only when a source names Hakuba.
+      Judge significance by how much it matters to someone skiing or staying
+      in Hakuba this week, not against national news.
+      Not: daily snowfall or snow-depth figures and forecasts (reported
+      separately), travel guides, accommodation or tour advertising, resort
+      reviews, property listings, and Cortina d'Ampezzo in Italy.
+    time_range: week
+    search_topic: general
+    searches: 1
+    max_sources: 6
+    search_queries:
+      - Hakuba ski resort snow news
+    keywords: [Hakuba, Happo-One, Tsugaike, Goryu, Iwatake, Otari]
+    preferred_domains_mode: prefer
+    require_any: [Hakuba, Happo-One, Tsugaike, 白馬]
+    exclusions: [for sale, Ampezzo]
+    preferred_domains:
+      - hakubavalley.com
+      - happo-one.jp
+      - hakuba47.co.jp
+      - tsugaike.gr.jp
+      - vill.hakuba.nagano.jp       # Hakuba village office
+      - nadare.jp                   # Japan Avalanche Network
+      - nhk.or.jp
+      - shinmai.co.jp               # Shinano Mainichi, Nagano's daily paper
+      - mainichi.jp
+      - japantimes.co.jp
+      - snowjapan.com
+      - snowsbest.com
+      - mountainwatch.com
+    blocked_domains:
+      # snow-forecast and model-estimate pages: the figures come from official sources
+      - snow-forecast.com
+      - peakvisor.com
+      - onthesnow.com
+      - opensnow.com
+      - snownavi.com
+      - snowpak.com
+      - skiresort.info
+      # bookings and social
+      - booking.com
+      - agoda.com
+      - tripadvisor.com
+      - tripadvisor.com.au
+      - facebook.com
+      - instagram.com
+      - reddit.com
+      - tiktok.com
+      - youtube.com
+      - pinterest.com
+      - quora.com
+    max_findings: 3
+    min_score: 40

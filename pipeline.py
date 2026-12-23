@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from ai.analyser import analyse_topic
@@ -28,6 +28,7 @@ from research.agent_reach import AgentReachClient, AgentReachError
 from research.extractor import extract_sources
 from research.planner import WINDOW_DAYS, plan_recent_searches
 from research.search import TavilyClient, TavilyError
+from research.snow import SnowError, SnowReport, fetch_snow_report, yesterday_in_japan
 from research.sources import interleave, select_candidates
 from scoring.scoring import RankedFinding, rank_findings
 from storage.database import Database
@@ -42,6 +43,7 @@ MODE_LABELS = {"daily": "Daily"}
 class TopicOutcome:
     topic: Topic
     findings: list[RankedFinding] = field(default_factory=list)
+    snow: SnowReport | None = None
     posted_messages: int = 0
     error: str = ""
 
@@ -58,9 +60,18 @@ class StopRun(Exception):
     """Stop calling Claude for the rest of this run."""
 
 
-def report_key(topic: Topic, mode: str, report_date: str, findings: list[RankedFinding]) -> str:
-    """Same topic, date and findings give the same key, so a report is never posted twice."""
+def snow_key(topic: Topic, day: date) -> str:
+    """Each day's snowfall is posted once, however many runs there are that day."""
+    return f"{topic.slug}:snowfall:{day.isoformat()}"
+
+
+def report_key(
+    topic: Topic, mode: str, report_date: str, findings: list[RankedFinding], snow: SnowReport | None = None,
+) -> str:
+    """Same topic, date and content give the same key, so a report is never posted twice."""
     content = "|".join(sorted(f.primary_url for f in findings))
+    if snow:
+        content += f"|{snow_key(topic, snow.day)}"
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
     return f"{topic.slug}:{mode}:{report_date}:{digest}"
 
@@ -112,7 +123,8 @@ def research_topic(
     # 5. Analyse with Claude.
     try:
         drafts, call_stats = analyse_topic(
-            claude, topic, sources, choice=config.claude.analysis, now=now,
+            claude, topic, sources, now=now,
+            choice=config.claude.filter if topic.light_analysis else config.claude.analysis,
             window_days=WINDOW_DAYS[topic.time_range],
         )
     except (ClaudeUsageLimitError, ClaudeCallBudgetError) as exc:
@@ -130,29 +142,40 @@ def research_topic(
     )
 
 
+def pending_snow(topic: Topic, *, db: Database, now: datetime, dry_run: bool) -> SnowReport | None:
+    """Yesterday's snowfall, if this topic reports it and it hasn't been posted yet."""
+    if not topic.snow_report:
+        return None
+    if not dry_run and db.part_delivered(snow_key(topic, yesterday_in_japan(now)), 1):
+        log.info("Yesterday's snowfall for %s is already posted", topic.slug)
+        return None
+    return fetch_snow_report(now)
+
+
 def deliver(
     topic: Topic, findings: list[RankedFinding], finding_ids: list[int], *,
     config: AppConfig, db: Database, run_id: int, mode: str, report_date: str, webhook_url: str,
+    snow: SnowReport | None = None,
 ) -> int:
     """Post the report; mark findings delivered message by message. Returns messages posted."""
-    payloads = discord_webhook.build_report(
+    messages = discord_webhook.build_report(
         topic.name, MODE_LABELS[mode], report_date, findings, config.discord.username,
-        image_style=config.discord.image_style,
+        image_style=config.discord.image_style, snow=snow,
     )
-    key = report_key(topic, mode, report_date, findings)
+    key = report_key(topic, mode, report_date, findings, snow)
     posted = 0
     next_finding = 0
-    for part, payload in enumerate(payloads, start=1):
-        # Embeds keep their order: the header comes first, then one per finding.
-        count = len(payload["embeds"]) - (1 if part == 1 else 0)
-        in_part = finding_ids[next_finding: next_finding + count]
-        next_finding += count
+    for part, message in enumerate(messages, start=1):
+        in_part = finding_ids[next_finding: next_finding + message.finding_count]
+        next_finding += message.finding_count
         if db.part_delivered(key, part):
             log.info("Report %s part %d already posted; skipping", key, part)
             db.mark_delivered(in_part)
             continue
-        message_id = discord_webhook.post_message(webhook_url, payload, max_retries=config.discord.max_retries)
+        message_id = discord_webhook.post_message(webhook_url, message.payload, max_retries=config.discord.max_retries)
         db.record_delivery(key, part, topic.slug, run_id, "posted", message_id)
+        if snow and part == 1:   # the snowfall is always in the first message
+            db.record_delivery(snow_key(topic, snow.day), 1, topic.slug, run_id, "posted", message_id)
         db.mark_delivered(in_part)
         posted += 1
     log.info("Posted %d message(s) for %s", posted, topic.slug)
@@ -178,6 +201,7 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
     stats = RunStats()
     outcomes: list[TopicOutcome] = []
     status, notes = "ok", ""
+    stopped = False   # Claude's limit was reached: only snowfall reports, which don't use Claude, go on
 
     agent_reach = None
     if config.agent_reach.enabled:
@@ -189,32 +213,46 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
     try:
         with TavilyClient(os.environ.get("TAVILY_API_KEY", ""), timeout_seconds=config.tavily.timeout_seconds) as tavily:
             for topic in topics:
+                if stopped and not topic.snow_report:
+                    continue
                 outcome = TopicOutcome(topic)
                 outcomes.append(outcome)
+                errors: list[Exception] = []
                 try:
-                    outcome.findings = research_topic(
-                        topic, config=config, db=db, tavily=tavily, claude=claude,
-                        agent_reach=agent_reach, stats=stats, now=now,
-                    )
-                    finding_ids = db.save_findings(run_id, topic.slug, outcome.findings)
-                    if outcome.findings and not dry_run:
+                    outcome.snow = pending_snow(topic, db=db, now=now, dry_run=dry_run)
+                except SnowError as exc:
+                    errors.append(exc)
+                if not stopped:
+                    try:
+                        outcome.findings = research_topic(
+                            topic, config=config, db=db, tavily=tavily, claude=claude,
+                            agent_reach=agent_reach, stats=stats, now=now,
+                        )
+                    except StopRun as exc:
+                        stopped, notes = True, str(exc)
+                        errors.append(exc)
+                        log.warning("Stopping Claude calls for this run: %s", exc)
+                    except ClaudeAuthError:
+                        raise
+                    except (TavilyError, ClaudeError) as exc:
+                        errors.append(exc)
+                # Whatever worked is posted: a failed search doesn't hold back the snowfall, or the reverse.
+                finding_ids = db.save_findings(run_id, topic.slug, outcome.findings)
+                if (outcome.findings or outcome.snow) and not dry_run:
+                    try:
                         outcome.posted_messages = deliver(
                             topic, outcome.findings, finding_ids, config=config, db=db, run_id=run_id,
-                            mode=mode, report_date=report_date, webhook_url=webhook_url,
+                            mode=mode, report_date=report_date, webhook_url=webhook_url, snow=outcome.snow,
                         )
-                except StopRun as exc:
-                    status, notes = "usage_limit", str(exc)
-                    outcome.error = notes
-                    log.warning("Stopping Claude calls for this run: %s", exc)
-                    break
-                except ClaudeAuthError:
-                    raise
-                except (TavilyError, discord_webhook.DiscordError, ClaudeError) as exc:
-                    status = "partial"
-                    outcome.error = f"{type(exc).__name__}: {exc}"
-                    log.error("Topic %s failed: %s", topic.slug, outcome.error)
+                    except discord_webhook.DiscordError as exc:
+                        errors.append(exc)
+                if errors:
+                    outcome.error = "; ".join(
+                        str(e) if isinstance(e, StopRun) else f"{type(e).__name__}: {e}" for e in errors)
+                    log.error("Topic %s: %s", topic.slug, outcome.error)
+                    status = "usage_limit" if stopped else "partial"
 
-        if status == "usage_limit" and not dry_run:
+        if stopped and not dry_run:
             discord_webhook.post_notice(
                 webhook_url,
                 "Research run paused: the Claude usage limit (or this run's call cap) was reached. "
@@ -231,7 +269,7 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
 
 
 def _print_summary(outcomes, report_date, mode, dry_run, stats: RunStats, seconds: float) -> None:
-    sections = [discord_webhook.render_markdown(o.topic.name, MODE_LABELS[mode], report_date, o.findings)
+    sections = [discord_webhook.render_markdown(o.topic.name, MODE_LABELS[mode], report_date, o.findings, o.snow)
                 + (f"\n**Error:** {o.error}\n" if o.error else "") for o in outcomes]
     footer = (f"\n---\n{'Dry run: nothing was posted. ' if dry_run else ''}"
               f"Tavily credits: {stats.search_credits} · Claude calls: {stats.claude_calls} · "
@@ -244,4 +282,5 @@ def _print_summary(outcomes, report_date, mode, dry_run, stats: RunStats, second
             fh.write(text)
     for o in outcomes:
         state = "error" if o.error else ("dry run" if dry_run else f"{o.posted_messages} message(s) posted")
-        print(f"[{o.topic.slug}] {len(o.findings)} finding(s), {state}")
+        snow = f"snowfall for {o.snow.day}, " if o.snow else ""
+        print(f"[{o.topic.slug}] {snow}{len(o.findings)} finding(s), {state}")
