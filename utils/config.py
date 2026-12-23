@@ -111,6 +111,8 @@ class Topic(_Strict):
     # Start the report with yesterday's measured snowfall (research/snow.py).
     # It uses no search credits or Claude calls, so it is posted even with no news.
     snow_report: Literal["hakuba"] | None = None
+    # Show the latest rate for a currency pair, such as "AUD/JPY" (research/exchange.py).
+    exchange_rate: str | None = Field(default=None, pattern=r"^[A-Z]{3}/[A-Z]{3}$")
     # Use the smaller Claude model (claude.filter in config.yaml) for this topic.
     light_analysis: bool = False
     # The channel to post to: the NAME of the secret holding its webhook URL.

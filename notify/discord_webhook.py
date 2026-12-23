@@ -14,9 +14,11 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from datetime import date
 
 import httpx
 
+from research.exchange import ExchangeRate
 from research.snow import RESORTS_URL, STATIONS_URL, ResortSnow, SnowReport
 
 ENV_VAR = "DISCORD_WEBHOOK_URL"
@@ -168,45 +170,77 @@ def header_component(
     return {"type": _TEXT, "content": f"## {title}\n{report_date}{counted}"}
 
 
-def _resort_line(resort: ResortSnow) -> str:
-    details = [f"{resort.new_cm:g} cm new" if resort.new_cm is not None else "new snow not given"]
-    if resort.depth_cm is not None:
-        details.append(f"{resort.depth_cm:g} cm deep")
-    if resort.season_cm is not None:
-        details.append(f"{resort.season_cm:g} cm this season")
-    if resort.temperature_c is not None:
-        details.append(f"{resort.temperature_c:g} °C")
-    details += [text.lower() for text in (resort.weather, resort.surface, resort.status) if text]
-    return f"- **{resort.name}:** {' · '.join(details)} ({resort.updated:%a %H:%M})"
+def _day(day: date) -> str:
+    return f"{day:%a} {day.day} {day:%b}"
+
+
+def _snow_table(sections: list[tuple[str, list[tuple]]]) -> str:
+    """Rows of (name, new, depth, season) in cm under each section's heading.
+
+    Discord has no table formatting, so this is a fixed-width block. Lines are 28
+    characters, because phones wrap them at a little over 30."""
+    def row(name: str, *cells: str) -> str:
+        return f"{name:<11}{cells[0]:>4}{cells[1]:>6}{cells[2]:>7}"
+
+    lines = [row("cm", "New", "Depth", "Season")]
+    for heading, rows in sections:
+        if rows:
+            lines += ["", heading]
+            lines += [row(name, *("-" if n is None else f"{n:g}" for n in numbers)) for name, *numbers in rows]
+    return "\n".join(["```", *lines, "```"])
 
 
 def snow_text(report: SnowReport, small: str = "-# ") -> str:
-    """Yesterday's snowfall. `small` starts the sources line: Discord's small-text mark by default."""
-    lines = [f"### Snowfall for {report.day:%a} {report.day.day} {report.day:%b}"]
-    sources = []
-    if report.stations:
-        lines += [f"- **{s.name}:** {s.snowfall_cm:g} cm" for s in report.stations]
-        sources.append(f"villages: {_link('Japan Meteorological Agency', STATIONS_URL)}, midnight to midnight")
-    else:
-        lines.append("- The village weather stations couldn't be read")
+    """Yesterday's snowfall. `small` starts the notes under the table: Discord's small-text mark by default."""
+    running, waiting, unknown = ([r for r in report.resorts if r.is_open is state] for state in (True, False, None))
+    lines = [f"### Snowfall for {_day(report.day)}"]
     # Resorts that aren't running may not keep their figures up to date, so the
     # headline range comes from the open ones when there are any.
-    running = [r for r in report.resorts if r.is_open]
     new = [r.new_cm for r in running or report.resorts if r.new_cm is not None]
     if new:
         spread = f"{max(new):g} cm" if min(new) == max(new) else f"{min(new):g} to {max(new):g} cm"
-        where = "at the open resorts" if running else "at the resorts, none of them open"
-        lines += ["", f"**On the mountain: {spread} new** {where}, from their latest reports"]
-    elif report.resorts:
-        lines += ["", "**On the mountain**"]
-    else:
-        lines += ["", "No resort has posted a current report."]
-    lines += [_resort_line(r) for r in report.resorts]
+        where = "at the open resorts" if running else "at the resorts" if unknown else "at the resorts, none of them open"
+        lines.append(f"**On the mountain: {spread} new** {where}")
+
+    def rows(resorts: list[ResortSnow]) -> list[tuple]:
+        return [(r.name, r.new_cm, r.depth_cm, r.season_cm) for r in resorts]
+
+    lines.append(_snow_table([
+        ("Villages", [(s.name, s.snowfall_cm, s.depth_cm, None) for s in report.stations]),
+        ("Open resorts", rows(running)),
+        ("Resorts, not open", rows(waiting)),
+        ("Resorts, status unknown", rows(unknown)),
+    ]))
+
+    notes = []
+    surfaces: dict[str, list[str]] = {}
+    for r in running:
+        if r.surface:
+            surfaces.setdefault(r.surface.lower(), []).append(r.name)
+    if surfaces:
+        notes.append("Snow surface: " + "; ".join(f"{s} at {', '.join(names)}" for s, names in surfaces.items()))
+    if not report.stations:
+        notes.append("The village weather stations couldn't be read")
+    if not report.resorts:
+        notes.append("No resort has posted a current report")
+    elif report.no_report:
+        notes.append(f"No current report: {', '.join(report.no_report)}")
+    sources = []
+    if report.stations:
+        sources.append(f"villages from the {_link('Japan Meteorological Agency', STATIONS_URL)}, midnight to midnight")
     if report.resorts:
-        sources.append(f"resorts: {_link('Hakuba Valley', RESORTS_URL)}, times are Japan time")
-        if report.no_report:
-            lines.append(f"- No current report: {', '.join(report.no_report)}")
-    return "\n".join([*lines, f"{small}Sources: {'; '.join(sources)}"])
+        first, last = (f"{f(r.updated for r in report.resorts):%a %H:%M}" for f in (min, max))
+        posted = first if first == last else f"{first} to {last}"
+        sources.append(f"resorts from their own reports on {_link('Hakuba Valley', RESORTS_URL)}, posted {posted} Japan time")
+    notes.append(f"Sources: {'; '.join(sources)}")
+    return "\n".join([*lines, *(small + note for note in notes)])
+
+
+def rate_text(rate: ExchangeRate, small: str = "-# ") -> str:
+    if rate.rate is None:
+        return f"{small}The {rate.base} to {rate.quote} exchange rate couldn't be read"
+    return (f"**1 {rate.base} = {rate.rate:g} {rate.quote}**\n"
+            f"{small}European Central Bank rate for {_day(rate.day)}")
 
 
 def _walk(components: list[dict]):
@@ -255,9 +289,9 @@ def _pack(top: list[dict], blocks: list[list[dict]], username: str) -> list[Repo
 
 def build_report(
     topic_name: str, mode_label: str, report_date: str, findings: list, username: str,
-    image_style: str = "thumbnail", snow: SnowReport | None = None,
+    image_style: str = "thumbnail", snow: SnowReport | None = None, rate: ExchangeRate | None = None,
 ) -> list[ReportMessage]:
-    """The report in one message if possible. Any snowfall comes first, in the first message.
+    """The report in one message if possible. Any snowfall and exchange rate come first, in the first message.
 
     URLs count towards Discord's text limit, so a report that is slightly too
     long first loses the links on its extra sources (their names stay). If that
@@ -266,6 +300,8 @@ def build_report(
     top = [header_component(topic_name, mode_label, report_date, len(findings), snow)]
     if snow:
         top += [{"type": _SEPARATOR}, {"type": _TEXT, "content": snow_text(snow)}]
+    if rate:
+        top += [{"type": _SEPARATOR}, {"type": _TEXT, "content": rate_text(rate)}]
 
     def attempt(linked_sources: int) -> list[ReportMessage]:
         return _pack(top, [finding_components(f, image_style, linked_sources) for f in findings], username)
@@ -279,6 +315,7 @@ def build_report(
 
 def render_markdown(
     topic_name: str, mode_label: str, report_date: str, findings: list, snow: SnowReport | None = None,
+    rate: ExchangeRate | None = None,
 ) -> str:
     """The report as plain Markdown, for dry runs and the GitHub run summary.
 
@@ -287,6 +324,8 @@ def render_markdown(
     lines = [f"## {topic_name} · {mode_label} research report ({report_date})", ""]
     if snow:
         lines += [snow_text(snow, small="\n"), ""]
+    if rate:
+        lines += [rate_text(rate, small="\n"), ""]
     if not findings:
         lines.append("_No new findings met the minimum score._")
     for f in findings:

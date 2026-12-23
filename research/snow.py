@@ -4,7 +4,7 @@ It needs no search credits and no Claude call. Two sources:
 - Japan Meteorological Agency weather stations in the villages: measured
   snowfall for the whole of yesterday, midnight to midnight.
 - The Hakuba Valley site, where each resort posts its own report: new snow,
-  depth, season total, temperature and conditions on the mountain.
+  depth, season total and snow surface on the mountain.
 
 Either source can fail without losing the other. All dates are Japan time.
 """
@@ -33,7 +33,7 @@ RESORTS_URL = "https://www.hakubavalley.com/en/weather_en/"
 STATIONS_URL = "https://www.jma.go.jp/bosai/amedas/#amdno=48141&lang=en"
 _STATION_DATA_URL = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day:%Y%m%d}_00.json"
 
-STATIONS = {"48141": "Hakuba village", "48097": "Otari village"}
+STATIONS = {"48141": "Hakuba", "48097": "Otari"}     # weather station -> village
 RESORTS = {   # page name on hakubavalley.com -> short name
     "happo": "Happo-One",
     "goryu": "Goryu",
@@ -66,14 +66,13 @@ class ResortSnow:
     new_cm: float | None
     depth_cm: float | None
     season_cm: float | None
-    temperature_c: float | None
-    weather: str = ""
-    surface: str = ""
-    status: str = ""             # such as "Partially Open"
+    surface: str = ""            # such as "Groomed"
+    status: str = ""             # such as "Partially Open"; blank if it couldn't be read
 
     @property
-    def is_open(self) -> bool:
-        return self.status.lower() not in ("closed", "before opening")
+    def is_open(self) -> bool | None:
+        """None if the site didn't say. "Before Opening" and "Closed" are not open."""
+        return bool(re.search(r"\bopen\b", self.status, re.IGNORECASE)) if self.status else None
 
 
 @dataclass(frozen=True)
@@ -146,8 +145,6 @@ def parse_resort(html: str, name: str, status: str = "") -> ResortSnow | None:
         new_cm=_number(cell("today")),
         depth_cm=_number(cell("snow depth")),
         season_cm=_number(cell("total snowfall")),
-        temperature_c=_number(cell("temperature")),
-        weather=cell("weather"),
         surface=cell("snow condition").replace("Snow Snow", "Snow"),   # the site prints "Corn Snow Snow"
         status=status,
     )
@@ -207,7 +204,7 @@ def fetch_snow_report(
 
     if not stations and not resorts:
         raise SnowError("No snowfall figures could be read from the weather agency or the resorts")
-    resorts.sort(key=lambda r: (r.is_open, r.new_cm or 0, r.depth_cm or 0), reverse=True)
+    resorts.sort(key=lambda r: (r.is_open is not False, r.new_cm or 0, r.depth_cm or 0), reverse=True)
     log.info("Snowfall for %s: %d station(s), %d resort report(s), none from %s",
              day, len(stations), len(resorts), no_report or "nobody else")
     return SnowReport(day=day, stations=stations, resorts=resorts, no_report=no_report)

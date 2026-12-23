@@ -6,8 +6,8 @@ import pytest
 import pipeline
 from ai.claude_cli import ClaudeError
 from notify import discord_webhook
-from notify.discord_webhook import DiscordError, build_report, render_markdown, snow_text, text_length
-from research import snow
+from notify.discord_webhook import DiscordError, build_report, rate_text, render_markdown, snow_text, text_length
+from research.exchange import ExchangeRate, fetch_exchange_rate
 from research.search import TavilyError
 from research.snow import RESORTS, SnowError, fetch_snow_report, parse_resort, parse_station, yesterday_in_japan
 from storage.database import Database
@@ -70,8 +70,8 @@ def test_missing_or_low_quality_station_readings_are_not_reported_as_zero(data):
 
 def test_resort_report_is_read():
     r = parse_resort(resort_page(), "Happo-One", "Partially Open")
-    assert (r.new_cm, r.depth_cm, r.season_cm, r.temperature_c) == (8, 115, 315, -6)
-    assert (r.weather, r.surface, r.updated.hour) == ("Snow", "Corn Snow", 8)
+    assert (r.new_cm, r.depth_cm, r.season_cm) == (8, 115, 315)
+    assert (r.surface, r.updated.hour, r.is_open) == ("Corn Snow", 8, True)
 
 
 def test_columns_are_matched_by_heading_not_position():
@@ -95,6 +95,12 @@ def test_reports_older_than_yesterday_are_left_out():
                    goryu=resort_page(updated="2026/12/22 08:00 Update"))
     assert report.no_report == ["Happo-One"]
     assert "Goryu" in [r.name for r in report.resorts]
+
+
+@pytest.mark.parametrize("status, is_open", [("Partially Open", True), ("Most Courses Open", True), ("Open", True),
+                                             ("Before Opening", False), ("Closed", False), ("", None)])
+def test_open_status(status, is_open):
+    assert parse_resort(resort_page(), "x", status).is_open is is_open
 
 
 def test_open_resorts_come_first_then_most_new_snow():
@@ -122,19 +128,50 @@ def test_nothing_readable_is_an_error_not_zero_snow():
 
 # --------------------------------------------------------------- showing
 
-def test_snowfall_text():
-    text = snow_text(fetch(iwatake=resort_page(new="", depth="")))
-    assert text.startswith("### Snowfall for Tue 22 Dec\n- **Hakuba village:** 12 cm")
-    assert "**On the mountain: 8 cm new** at the open resorts" in text
-    assert "- **Tsugaike:** 8 cm new · 115 cm deep · 315 cm this season · -6 °C · snow · corn snow (Wed 08:04)" in text
-    assert "- No current report: Iwatake" in text
-    assert "Japan Meteorological Agency" in text and "hakubavalley.com" in text
+ALL_OPEN = overview(**{r: "Partially Open" for r in RESORTS})
+
+
+def table(text):
+    return text.split("```")[1].strip("\n").split("\n")
+
+
+def test_snowfall_is_a_table():
+    text = snow_text(fetch(front=ALL_OPEN, iwatake=resort_page(new="", depth=""), goryu=resort_page(new="10-15")))
+    assert text.startswith("### Snowfall for Tue 22 Dec\n**On the mountain: 8 cm new** at the open resorts\n```\n")
+    assert table(text)[:8] == [
+        "cm          New Depth Season",
+        "",
+        "Villages",
+        "Hakuba       12    31      -",
+        "Otari        12    31      -",
+        "",
+        "Open resorts",
+        "Happo-One     8   115    315",
+    ]
+    assert "Goryu         -   115    315" in table(text)              # unclear is not zero
+    notes = text.split("```")[2]
+    assert "-# No current report: Iwatake" in notes and "Iwatake" not in "".join(table(text))
+    assert "corn snow at Happo-One, " in notes and "posted Wed 08:04 Japan time" in notes
+    assert "Japan Meteorological Agency" in notes and "hakubavalley.com" in notes
+
+
+def test_table_lines_fit_a_phone():
+    big = resort_page(new="100", depth="1050", updated="2026/12/23 08:04 Update").replace("315", "1850")
+    lines = table(snow_text(fetch(front=ALL_OPEN, default=big)))
+    assert "Kashimayari 100  1050   1850" in lines and max(map(len, lines)) <= 30
 
 
 def test_headline_range_ignores_resorts_that_are_not_open():
-    text = snow_text(fetch(front=overview(norikura="Before Opening"), norikura=resort_page(new="50"),
-                           happo=resort_page(new="3")))
-    assert "**On the mountain: 3 to 8 cm new**" in text and "**Norikura:** 50 cm new" in text
+    text = snow_text(fetch(front=overview(norikura="Before Opening", happo="Partially Open", goryu="Partially Open"),
+                           norikura=resort_page(new="50"), happo=resort_page(new="3")))
+    assert "**On the mountain: 3 to 8 cm new** at the open resorts" in text
+    lines = table(text)
+    assert lines[lines.index("Resorts, not open") + 1].split() == ["Norikura", "50", "115", "315"]
+
+
+def test_resorts_are_not_called_open_when_the_status_page_fails():
+    text = snow_text(fetch(front=500))
+    assert "Resorts, status unknown" in table(text) and "open" not in text.lower()
 
 
 def test_failed_sources_are_stated():
@@ -153,6 +190,44 @@ def test_snowfall_alone_is_a_full_report():
     (message,) = build_report("Hakuba Snow", "Daily", "d", [], "R", snow=fetch())
     assert len(texts(message)) == 2 and "finding" not in texts(message)[0]
     assert "Snowfall for Tue 22 Dec" in render_markdown("Hakuba Snow", "Daily", "d", [], fetch())
+
+
+# --------------------------------------------------------- exchange rate
+
+RATE = ExchangeRate("AUD", "JPY", 105.02, date(2026, 12, 22))
+
+
+def get_rate(response):
+    def handler(request):
+        assert str(request.url) == "https://api.frankfurter.dev/v2/providers/ecb/rate/AUD/JPY"
+        if isinstance(response, Exception):
+            raise response
+        return response
+    return fetch_exchange_rate("AUD/JPY", transport=httpx.MockTransport(handler))
+
+
+def test_exchange_rate_is_read_and_dated():
+    data = {"date": "2026-12-22", "base": "AUD", "quote": "JPY", "rate": 105.02}
+    assert get_rate(httpx.Response(200, json=data)) == RATE
+    assert rate_text(RATE) == "**1 AUD = 105.02 JPY**\n-# European Central Bank rate for Tue 22 Dec"
+
+
+@pytest.mark.parametrize("response", [
+    httpx.ConnectError("down"), httpx.Response(503), httpx.Response(200, text="<html>"), httpx.Response(200, json=[]),
+    httpx.Response(200, json={"date": "2026-12-22", "rate": None}), httpx.Response(200, json={"date": "2026-12-22", "rate": 0}),
+    httpx.Response(200, json={"rate": 105.02}),
+])
+def test_unreadable_exchange_rate_is_stated_not_invented(response):
+    assert "AUD to JPY exchange rate couldn't be read" in rate_text(get_rate(response))
+
+
+def test_rate_sits_between_the_snowfall_and_the_news():
+    (message,) = build_report("Hakuba Snow", "Daily", "d", [finding(1), finding(2)], "R", snow=fetch(), rate=RATE)
+    _, snowfall, rate, first, second = texts(message)
+    assert snowfall.startswith("### Snowfall") and "105.02" in rate
+    assert first.startswith("### 1.") and second.startswith("### 2.")
+    assert text_length(message.payload["components"]) <= 4000
+    assert "105.02 JPY" in render_markdown("Hakuba Snow", "Daily", "d", [], fetch(), RATE)
 
 
 # ------------------------------------------------------------- whole runs
@@ -239,6 +314,22 @@ def test_dry_run_shows_the_snowfall_and_posts_nothing(run, capsys):
     capsys.readouterr()
     assert run(dry_run=True)[1] == []
     assert "Snowfall for Tue 22 Dec" in capsys.readouterr().out       # even when already posted
+
+
+def test_rate_goes_with_a_report_but_never_makes_one(run, monkeypatch):
+    asked = []
+    monkeypatch.setattr(pipeline, "fetch_exchange_rate", lambda pair: asked.append(pair) or RATE)
+    topic = TOPIC.model_copy(update={"exchange_rate": "AUD/JPY"})
+    assert "105.02 JPY" in str(run([topic])[1])
+    assert run([topic])[1] == [] and asked == ["AUD/JPY"]             # nothing new, so nothing looked up or posted
+    assert "105.02 JPY" in str(run([topic], research=lambda topic: [finding(1)])[1])
+
+
+def test_hakuba_topic_shows_the_rate_and_two_articles():
+    topic = next(t for t in load_topics() if t.slug == "hakuba-snow")
+    assert topic.exchange_rate == "AUD/JPY" and topic.max_findings == 2
+    with pytest.raises(ValueError):
+        Topic(slug="a", name="A", description="d", exchange_rate="aud to jpy")
 
 
 def test_hakuba_topic_is_light():

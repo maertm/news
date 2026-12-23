@@ -25,6 +25,7 @@ from ai.claude_cli import (
 )
 from notify import discord_webhook
 from research.agent_reach import AgentReachClient, AgentReachError
+from research.exchange import ExchangeRate, fetch_exchange_rate
 from research.extractor import extract_sources
 from research.planner import WINDOW_DAYS, plan_recent_searches
 from research.search import TavilyClient, TavilyError
@@ -44,6 +45,7 @@ class TopicOutcome:
     topic: Topic
     findings: list[RankedFinding] = field(default_factory=list)
     snow: SnowReport | None = None
+    rate: ExchangeRate | None = None
     posted_messages: int = 0
     error: str = ""
 
@@ -155,12 +157,12 @@ def pending_snow(topic: Topic, *, db: Database, now: datetime, dry_run: bool) ->
 def deliver(
     topic: Topic, findings: list[RankedFinding], finding_ids: list[int], *,
     config: AppConfig, db: Database, run_id: int, mode: str, report_date: str, webhook_url: str,
-    snow: SnowReport | None = None,
+    snow: SnowReport | None = None, rate: ExchangeRate | None = None,
 ) -> int:
     """Post the report; mark findings delivered message by message. Returns messages posted."""
     messages = discord_webhook.build_report(
         topic.name, MODE_LABELS[mode], report_date, findings, config.discord.username,
-        image_style=config.discord.image_style, snow=snow,
+        image_style=config.discord.image_style, snow=snow, rate=rate,
     )
     key = report_key(topic, mode, report_date, findings, snow)
     posted = 0
@@ -255,12 +257,15 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
                         errors.append(exc)
                 # Whatever worked is posted: a failed search doesn't hold back the snowfall, or the reverse.
                 finding_ids = db.save_findings(run_id, topic.slug, outcome.findings)
+                # The rate goes with a report; on its own it isn't worth a post.
+                if topic.exchange_rate and (outcome.findings or outcome.snow):
+                    outcome.rate = fetch_exchange_rate(topic.exchange_rate)
                 if (outcome.findings or outcome.snow) and not dry_run:
                     try:
                         outcome.posted_messages = deliver(
                             topic, outcome.findings, finding_ids, config=config, db=db, run_id=run_id,
                             mode=mode, report_date=report_date, webhook_url=webhooks[topic.slug][1],
-                            snow=outcome.snow,
+                            snow=outcome.snow, rate=outcome.rate,
                         )
                     except discord_webhook.DiscordError as exc:
                         errors.append(exc)
@@ -288,7 +293,7 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
 
 
 def _print_summary(outcomes, report_date, mode, dry_run, stats: RunStats, seconds: float) -> None:
-    sections = [discord_webhook.render_markdown(o.topic.name, MODE_LABELS[mode], report_date, o.findings, o.snow)
+    sections = [discord_webhook.render_markdown(o.topic.name, MODE_LABELS[mode], report_date, o.findings, o.snow, o.rate)
                 + (f"\n**Error:** {o.error}\n" if o.error else "") for o in outcomes]
     footer = (f"\n---\n{'Dry run: nothing was posted. ' if dry_run else ''}"
               f"Tavily credits: {stats.search_credits} · Claude calls: {stats.claude_calls} · "
