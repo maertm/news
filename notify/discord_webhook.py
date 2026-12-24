@@ -192,6 +192,9 @@ def _snow_table(sections: list[tuple[str, list[tuple]]]) -> str:
 
 def snow_text(report: SnowReport, small: str = "-# ") -> str:
     """Yesterday's snowfall. `small` starts the notes under the table: Discord's small-text mark by default."""
+    if not report.has_figures:
+        return (f"### Snowfall for {_day(report.day)}\n"
+                f"{small}The figures couldn't be read from the weather agency or the resorts")
     running, waiting, unknown = ([r for r in report.resorts if r.is_open is state] for state in (True, False, None))
     lines = [f"### Snowfall for {_day(report.day)}"]
     # Resorts that aren't running may not keep their figures up to date, so the

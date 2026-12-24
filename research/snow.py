@@ -82,6 +82,10 @@ class SnowReport:
     resorts: list[ResortSnow] = field(default_factory=list)   # open first, then most new snow
     no_report: list[str] = field(default_factory=list)        # resorts with nothing current
 
+    @property
+    def has_figures(self) -> bool:
+        return bool(self.stations or self.resorts)
+
 
 def yesterday_in_japan(now: datetime) -> date:
     return now.astimezone(JAPAN).date() - timedelta(days=1)

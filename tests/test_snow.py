@@ -277,12 +277,18 @@ def raiser(exc):
     return fail
 
 
-def test_snowfall_is_posted_without_news_and_only_once_a_day(run):
+def test_snowfall_alone_is_posted_only_once_a_day(run):
     code, posted, _ = run()
     assert code == 0 and len(posted) == 1
     assert run()[1] == []                                             # nothing new
-    (payload,) = run(research=lambda topic: [finding(1)])[1]          # later news comes without the snowfall
-    assert "Snowfall" not in str(payload) and "Headline 1" in str(payload)
+
+
+def test_every_report_has_the_snowfall_table(run):
+    """A second run on the same day once posted the exchange rate and news without it."""
+    for n in (1, 2):
+        (payload,) = run(research=lambda topic: [finding(n)])[1]
+        assert "Tsugaike      8   115    315" in str(payload) and f"Headline {n}" in str(payload)
+    assert run(research=lambda topic: [finding(2)])[1] == []          # the same report is still never repeated
 
 
 def test_failed_post_leaves_the_snowfall_for_the_next_run(run):
@@ -306,7 +312,11 @@ def test_snowfall_is_posted_after_claudes_limit_is_reached(run):
 def test_news_is_posted_when_the_snowfall_fails(run, monkeypatch):
     monkeypatch.setattr(pipeline, "fetch_snow_report", raiser(SnowError("no figures")))
     code, posted, _ = run(research=lambda topic: [finding(1)])
-    assert code == 1 and "Headline 1" in str(posted) and "Snowfall" not in str(posted)
+    assert code == 1 and "Headline 1" in str(posted)
+    assert "Snowfall for Tue 22 Dec" in str(posted) and "figures couldn't be read" in str(posted)
+    assert run()[:2] == (1, [])                                       # a failure alone isn't worth a post
+    monkeypatch.setattr(pipeline, "fetch_snow_report", lambda now: fetch())
+    assert "Tsugaike" in str(run()[1])                                # and doesn't count as posted
 
 
 def test_dry_run_shows_the_snowfall_and_posts_nothing(run, capsys):

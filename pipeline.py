@@ -63,7 +63,7 @@ class StopRun(Exception):
 
 
 def snow_key(topic: Topic, day: date) -> str:
-    """Each day's snowfall is posted once, however many runs there are that day."""
+    """Marks a day's snowfall as posted. After that it only comes along with new findings."""
     return f"{topic.slug}:snowfall:{day.isoformat()}"
 
 
@@ -72,7 +72,7 @@ def report_key(
 ) -> str:
     """Same topic, date and content give the same key, so a report is never posted twice."""
     content = "|".join(sorted(f.primary_url for f in findings))
-    if snow:
+    if snow and snow.has_figures:
         content += f"|{snow_key(topic, snow.day)}"
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
     return f"{topic.slug}:{mode}:{report_date}:{digest}"
@@ -144,12 +144,15 @@ def research_topic(
     )
 
 
-def pending_snow(topic: Topic, *, db: Database, now: datetime, dry_run: bool) -> SnowReport | None:
-    """Yesterday's snowfall, if this topic reports it and it hasn't been posted yet."""
+def snow_for_report(
+    topic: Topic, *, has_findings: bool, db: Database, now: datetime, dry_run: bool,
+) -> SnowReport | None:
+    """Yesterday's snowfall, for every report on a topic that has it. With no findings
+    it is only worth a post of its own once a day."""
     if not topic.snow_report:
         return None
-    if not dry_run and db.part_delivered(snow_key(topic, yesterday_in_japan(now)), 1):
-        log.info("Yesterday's snowfall for %s is already posted", topic.slug)
+    if not has_findings and not dry_run and db.part_delivered(snow_key(topic, yesterday_in_japan(now)), 1):
+        log.info("Nothing new for %s: yesterday's snowfall is already posted", topic.slug)
         return None
     return fetch_snow_report(now)
 
@@ -176,7 +179,7 @@ def deliver(
             continue
         message_id = discord_webhook.post_message(webhook_url, message.payload, max_retries=config.discord.max_retries)
         db.record_delivery(key, part, topic.slug, run_id, "posted", message_id)
-        if snow and part == 1:   # the snowfall is always in the first message
+        if snow and snow.has_figures and part == 1:   # the snowfall is always in the first message
             db.record_delivery(snow_key(topic, snow.day), 1, topic.slug, run_id, "posted", message_id)
         db.mark_delivered(in_part)
         posted += 1
@@ -237,10 +240,6 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
                 outcome = TopicOutcome(topic)
                 outcomes.append(outcome)
                 errors: list[Exception] = []
-                try:
-                    outcome.snow = pending_snow(topic, db=db, now=now, dry_run=dry_run)
-                except SnowError as exc:
-                    errors.append(exc)
                 if not stopped:
                     try:
                         outcome.findings = research_topic(
@@ -256,6 +255,13 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
                     except (TavilyError, ClaudeError) as exc:
                         errors.append(exc)
                 # Whatever worked is posted: a failed search doesn't hold back the snowfall, or the reverse.
+                try:
+                    outcome.snow = snow_for_report(
+                        topic, has_findings=bool(outcome.findings), db=db, now=now, dry_run=dry_run)
+                except SnowError as exc:
+                    errors.append(exc)
+                    if outcome.findings:   # the report says the figures are missing
+                        outcome.snow = SnowReport(day=yesterday_in_japan(now))
                 finding_ids = db.save_findings(run_id, topic.slug, outcome.findings)
                 # The rate goes with a report; on its own it isn't worth a post.
                 if topic.exchange_rate and (outcome.findings or outcome.snow):
@@ -306,5 +312,5 @@ def _print_summary(outcomes, report_date, mode, dry_run, stats: RunStats, second
             fh.write(text)
     for o in outcomes:
         state = "error" if o.error else ("dry run" if dry_run else f"{o.posted_messages} message(s) posted")
-        snow = f"snowfall for {o.snow.day}, " if o.snow else ""
+        snow = f"snowfall for {o.snow.day}, " if o.snow and o.snow.has_figures else ""
         print(f"[{o.topic.slug}] {snow}{len(o.findings)} finding(s), {state}")
