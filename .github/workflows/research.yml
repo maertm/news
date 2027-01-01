@@ -16,10 +16,11 @@ on:
         description: Topic slug to run (empty = all enabled topics)
         type: string
         default: ""
-  # Automatic daily runs come in Milestone 6. GitHub cron is in UTC:
-  # "0 19 * * *" = 06:00 AEDT (summer) / 05:00 AEST (winter).
-  # schedule:
-  #   - cron: "0 19 * * *"
+  # Daily run of hakuba-snow only (see TOPIC below). GitHub cron is in UTC:
+  # 01:17 = 10:17 in Japan, after the resorts post their morning reports,
+  # and 12:17 AEDT (summer) / 11:17 AEST (winter).
+  schedule:
+    - cron: "17 1 * * *"
 
 permissions:
   contents: write   # to save the database to the `state` branch
@@ -91,7 +92,8 @@ jobs:
           DISCORD_WEBHOOK_ST_ALBANS_PARK: ${{ secrets.DISCORD_WEBHOOK_ST_ALBANS_PARK }}
           DISCORD_WEBHOOK_HAKUBA_SNOW: ${{ secrets.DISCORD_WEBHOOK_HAKUBA_SNOW }}
           DRY_RUN: ${{ inputs.dry_run }}
-          TOPIC: ${{ inputs.topic }}
+          # Scheduled runs have no inputs, and an empty topic means all topics.
+          TOPIC: ${{ github.event_name == 'schedule' && 'hakuba-snow' || inputs.topic }}
         run: |
           args=(run)
           [ "$DRY_RUN" = "true" ] && args+=(--dry-run)

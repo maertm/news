@@ -8,7 +8,7 @@ A personal agent that searches the web for news on chosen topics, has Claude pic
 2. **Actions → Connection check** confirms they work. It posts nothing.
 3. **Actions → Research run** posts the reports. Leave **topic** empty for all topics, or enter one such as `ai`. Tick **dry_run** to see the report on the run's summary page without posting it.
 
-Runs are started by hand. To run daily, uncomment `schedule` in [research.yml](.github/workflows/research.yml).
+**Hakuba Snow** also runs by itself every day at about 10:17 Japan time (12:17 in Sydney, or 11:17 in winter), once the resorts have posted their morning reports. The other topics only run when you start them. To change this, edit `schedule` and `TOPIC` in [research.yml](.github/workflows/research.yml).
 
 ## How it works
 
