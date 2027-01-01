@@ -277,10 +277,14 @@ def raiser(exc):
     return fail
 
 
-def test_snowfall_alone_is_posted_only_once_a_day(run):
-    code, posted, _ = run()
-    assert code == 0 and len(posted) == 1
-    assert run()[1] == []                                             # nothing new
+def test_every_run_posts_the_snowfall_and_rate_without_news(run, monkeypatch):
+    """A second run on the same day with no new articles once posted nothing."""
+    monkeypatch.setattr(pipeline, "fetch_exchange_rate", lambda pair: RATE)
+    topic = TOPIC.model_copy(update={"exchange_rate": "AUD/JPY"})
+    for research in (lambda topic: [finding(1)], lambda topic: [], lambda topic: []):
+        code, posted, _ = run([topic], research=research)
+        assert code == 0 and len(posted) == 1
+        assert "Tsugaike      8   115    315" in str(posted) and "105.02 JPY" in str(posted)
 
 
 def test_every_report_has_the_snowfall_table(run):
@@ -289,11 +293,6 @@ def test_every_report_has_the_snowfall_table(run):
         (payload,) = run(research=lambda topic: [finding(n)])[1]
         assert "Tsugaike      8   115    315" in str(payload) and f"Headline {n}" in str(payload)
     assert run(research=lambda topic: [finding(2)])[1] == []          # the same report is still never repeated
-
-
-def test_failed_post_leaves_the_snowfall_for_the_next_run(run):
-    assert run(post=raiser(DiscordError("down")))[:2] == (1, [])
-    assert len(run()[1]) == 1
 
 
 @pytest.mark.parametrize("error", [TavilyError("x"), ClaudeError("x")])
@@ -315,24 +314,18 @@ def test_news_is_posted_when_the_snowfall_fails(run, monkeypatch):
     assert code == 1 and "Headline 1" in str(posted)
     assert "Snowfall for Tue 22 Dec" in str(posted) and "figures couldn't be read" in str(posted)
     assert run()[:2] == (1, [])                                       # a failure alone isn't worth a post
-    monkeypatch.setattr(pipeline, "fetch_snow_report", lambda now: fetch())
-    assert "Tsugaike" in str(run()[1])                                # and doesn't count as posted
+
+
+def test_rate_is_posted_when_the_snowfall_fails(run, monkeypatch):
+    monkeypatch.setattr(pipeline, "fetch_snow_report", raiser(SnowError("no figures")))
+    monkeypatch.setattr(pipeline, "fetch_exchange_rate", lambda pair: RATE)
+    code, posted, _ = run([TOPIC.model_copy(update={"exchange_rate": "AUD/JPY"})])
+    assert code == 1 and "105.02 JPY" in str(posted) and "figures couldn't be read" in str(posted)
 
 
 def test_dry_run_shows_the_snowfall_and_posts_nothing(run, capsys):
-    run()
-    capsys.readouterr()
     assert run(dry_run=True)[1] == []
-    assert "Snowfall for Tue 22 Dec" in capsys.readouterr().out       # even when already posted
-
-
-def test_rate_goes_with_a_report_but_never_makes_one(run, monkeypatch):
-    asked = []
-    monkeypatch.setattr(pipeline, "fetch_exchange_rate", lambda pair: asked.append(pair) or RATE)
-    topic = TOPIC.model_copy(update={"exchange_rate": "AUD/JPY"})
-    assert "105.02 JPY" in str(run([topic])[1])
-    assert run([topic])[1] == [] and asked == ["AUD/JPY"]             # nothing new, so nothing looked up or posted
-    assert "105.02 JPY" in str(run([topic], research=lambda topic: [finding(1)])[1])
+    assert "Snowfall for Tue 22 Dec" in capsys.readouterr().out
 
 
 def test_hakuba_topic_shows_the_rate_and_two_articles():

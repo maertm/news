@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from ai.analyser import analyse_topic
@@ -62,18 +62,15 @@ class StopRun(Exception):
     """Stop calling Claude for the rest of this run."""
 
 
-def snow_key(topic: Topic, day: date) -> str:
-    """Marks a day's snowfall as posted. After that it only comes along with new findings."""
-    return f"{topic.slug}:snowfall:{day.isoformat()}"
-
-
 def report_key(
-    topic: Topic, mode: str, report_date: str, findings: list[RankedFinding], snow: SnowReport | None = None,
+    topic: Topic, mode: str, report_date: str, findings: list[RankedFinding], run_id: int,
+    snow: SnowReport | None = None,
 ) -> str:
-    """Same topic, date and content give the same key, so a report is never posted twice."""
-    content = "|".join(sorted(f.primary_url for f in findings))
+    """Same topic, date and content give the same key, so the same news is never posted twice.
+    With no news, the run is part of the key, so every run posts its snowfall and exchange rate."""
+    content = "|".join(sorted(f.primary_url for f in findings)) or f"run {run_id}"
     if snow and snow.has_figures:
-        content += f"|{snow_key(topic, snow.day)}"
+        content += f"|{topic.slug}:snowfall:{snow.day.isoformat()}"
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
     return f"{topic.slug}:{mode}:{report_date}:{digest}"
 
@@ -148,19 +145,6 @@ def research_topic(
     )
 
 
-def snow_for_report(
-    topic: Topic, *, has_findings: bool, db: Database, now: datetime, dry_run: bool,
-) -> SnowReport | None:
-    """Yesterday's snowfall, for every report on a topic that has it. With no findings
-    it is only worth a post of its own once a day."""
-    if not topic.snow_report:
-        return None
-    if not has_findings and not dry_run and db.part_delivered(snow_key(topic, yesterday_in_japan(now)), 1):
-        log.info("Nothing new for %s: yesterday's snowfall is already posted", topic.slug)
-        return None
-    return fetch_snow_report(now)
-
-
 def deliver(
     topic: Topic, findings: list[RankedFinding], finding_ids: list[int], *,
     config: AppConfig, db: Database, run_id: int, mode: str, report_date: str, webhook_url: str,
@@ -171,7 +155,7 @@ def deliver(
         topic.name, MODE_LABELS[mode], report_date, findings, config.discord.username,
         image_style=config.discord.image_style, snow=snow, rate=rate,
     )
-    key = report_key(topic, mode, report_date, findings, snow)
+    key = report_key(topic, mode, report_date, findings, run_id, snow)
     posted = 0
     next_finding = 0
     for part, message in enumerate(messages, start=1):
@@ -183,8 +167,6 @@ def deliver(
             continue
         message_id = discord_webhook.post_message(webhook_url, message.payload, max_retries=config.discord.max_retries)
         db.record_delivery(key, part, topic.slug, run_id, "posted", message_id)
-        if snow and snow.has_figures and part == 1:   # the snowfall is always in the first message
-            db.record_delivery(snow_key(topic, snow.day), 1, topic.slug, run_id, "posted", message_id)
         db.mark_delivered(in_part)
         posted += 1
     log.info("Posted %d message(s) for %s", posted, topic.slug)
@@ -259,15 +241,15 @@ def run(config: AppConfig, topics: list[Topic], *, mode: str = "daily", dry_run:
                     except (TavilyError, ClaudeError) as exc:
                         errors.append(exc)
                 # Whatever worked is posted: a failed search doesn't hold back the snowfall, or the reverse.
-                try:
-                    outcome.snow = snow_for_report(
-                        topic, has_findings=bool(outcome.findings), db=db, now=now, dry_run=dry_run)
-                except SnowError as exc:
-                    errors.append(exc)
-                    if outcome.findings:   # the report says the figures are missing
-                        outcome.snow = SnowReport(day=yesterday_in_japan(now))
+                if topic.snow_report:
+                    try:
+                        outcome.snow = fetch_snow_report(now)
+                    except SnowError as exc:
+                        errors.append(exc)
+                        if outcome.findings or topic.exchange_rate:   # the report says the figures are missing
+                            outcome.snow = SnowReport(day=yesterday_in_japan(now))
                 finding_ids = db.save_findings(run_id, topic.slug, outcome.findings)
-                # The rate goes with a report; on its own it isn't worth a post.
+                # The rate goes with the news or the snowfall.
                 if topic.exchange_rate and (outcome.findings or outcome.snow):
                     outcome.rate = fetch_exchange_rate(topic.exchange_rate)
                 if (outcome.findings or outcome.snow) and not dry_run:

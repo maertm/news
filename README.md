@@ -17,11 +17,11 @@ A personal agent that searches the web for news on chosen topics, has Claude pic
 3. **Read:** gets each article's text with Trafilatura, or Agent-Reach if that fails. Paywalled or unreadable pages use the publisher's summary or the search snippet.
 4. **Analyse:** one Claude call per topic groups the articles into stories and scores them. Claude has no tools and treats web pages as untrusted.
 5. **Rank:** adds how recent each story is and how many publishers cover it, then keeps the best.
-6. **Post:** sends one Discord message per topic, or more if it is too long. The same report is never posted twice.
+6. **Post:** sends one Discord message per topic, or more if it is too long. The same news is never posted twice.
 
 If Claude's usage limit is reached, the run stops, posts a notice, and the next run carries on.
 
-**Hakuba Snow** also shows yesterday's snowfall and the AUD to JPY rate, read directly from their sources without Tavily or Claude. With no new articles, the snowfall still posts once a day.
+**Hakuba Snow** also shows yesterday's snowfall and the AUD to JPY rate, read directly from their sources without Tavily or Claude. Every run posts both, even with no new articles.
 
 ## Change it
 
