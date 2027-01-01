@@ -89,6 +89,7 @@ def rank_findings(
     repeat_similarity: float,
 ) -> list[RankedFinding]:
     by_id = {s.id: s for s in sources}
+    oldest = topic.oldest_article(now)
     ranked: list[RankedFinding] = []
 
     for draft in drafts:
@@ -103,12 +104,19 @@ def rank_findings(
             log.info("Dropping repeat of an earlier report: %r", draft.headline)
             continue
 
+        # The articles are recent enough, but one may be retelling an older story.
+        # Claude gives only a date, so whole days are compared.
+        first_reported = parse_date(draft.published_date)
+        if oldest and first_reported and first_reported.date() < oldest.date():
+            log.info("Dropping older story, first reported %s: %r", draft.published_date, draft.headline)
+            continue
+
         # Primary URL: a free, fully readable source first (so the main link
         # isn't paywalled when a free one covers the story), then search order.
         cited.sort(key=lambda s: (_ACCESS_RANK.get(s.extraction, 2), s.paywalled, s.id))
         publishers = len({s.domain for s in cited})
         dates = [s.published for s in cited if s.published]
-        published = parse_date(draft.published_date) or (min(dates) if dates else None)
+        published = first_reported or (min(dates) if dates else None)
         event = parse_date(draft.event_date)
 
         components = {

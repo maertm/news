@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -97,6 +98,9 @@ class Topic(_Strict):
     # suit "month" and "general" (which also finds council and event pages).
     time_range: Literal["day", "week", "month"] = "week"
     search_topic: Literal["news", "general"] = "news"
+    # Hard age limit: articles older than this, or with no date, are never reported.
+    # Searches then use it in place of time_range.
+    max_article_age_hours: int | None = Field(default=None, ge=1)
     # Optional per-topic overrides of the research settings in config.yaml.
     searches: int | None = Field(default=None, ge=1, le=5)      # brief: max 5 a day, follow-ups included
     max_sources: int | None = Field(default=None, ge=1, le=25)
@@ -119,6 +123,10 @@ class Topic(_Strict):
     # Without one, or while that secret isn't set, the topic posts to the main
     # channel (DISCORD_WEBHOOK_URL).
     webhook: str | None = None
+
+    def oldest_article(self, now: datetime) -> datetime | None:
+        """The earliest publication time this topic accepts, or None if it has no age limit."""
+        return now - timedelta(hours=self.max_article_age_hours) if self.max_article_age_hours else None
 
     @field_validator("webhook")
     @classmethod

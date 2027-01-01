@@ -77,6 +77,19 @@ def test_select_candidates_filters_in_code():
     assert [s.id for s in kept] == ["S1", "S2"]
 
 
+@pytest.mark.parametrize("limit_hours, expected", [(36, ["new", "edge"]), (None, ["new", "edge", "old", "undated"])])
+def test_age_limit_drops_old_and_undated_articles(limit_hours, expected):
+    ages = {"new": 2, "edge": 35, "old": 37, "undated": None}
+    results = [
+        SearchResult(title=name, url=f"https://news.example/{name}", content="AI",
+                     published_date=None if age is None else (NOW - timedelta(hours=age)).isoformat())
+        for name, age in ages.items()
+    ]
+    limited = topic(max_article_age_hours=limit_hours)
+    kept = select_candidates(results, limited, already_reported=set(), limit=5, oldest=limited.oldest_article(NOW))
+    assert [s.title for s in kept] == expected
+
+
 # --------------------------------------------------------------- extractor
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1/x", "http://localhost/x", "http://10.0.0.5/", "file:///etc/passwd"])
@@ -147,6 +160,25 @@ def test_preview_image_rejects_non_https(content):
     from research.extractor import preview_image
     html = f'<html><head><meta property="og:image" content="{content}"></head><body></body></html>'
     assert preview_image(html, "https://news.example/story") == ""
+
+
+# --------------------------------------------------------------- age limit
+
+def test_age_limit_drops_new_articles_about_older_stories():
+    sources = [source("S1", "https://a.example/1"), source("S2", "https://b.example/2"), source("S3", "https://c.example/3")]
+    drafts = [
+        draft("Resort closed last week", ("S1",), published_date="2026-12-17"),
+        draft("Lift opens today", ("S2",), published_date="2026-12-20"),
+        draft("Storm warning issued", ("S3",)),          # no date from Claude: the article's own date counts
+    ]
+
+    def headlines(**overrides):
+        chosen = rank_findings(drafts, sources, topic(max_findings=5, **overrides), NOW,
+                               reported_headlines=[], repeat_similarity=0.85)
+        return {f.draft.headline for f in chosen}
+
+    assert headlines(max_article_age_hours=36) == {"Lift opens today", "Storm warning issued"}
+    assert "Resort closed last week" in headlines()
 
 
 # ------------------------------------------------------------ local topics

@@ -12,7 +12,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from ai.analyser import analyse_topic
@@ -92,10 +92,13 @@ def research_topic(
     r = config.research
 
     # 1-2. Plan and collect.
+    oldest = topic.oldest_article(now)
+    # Tavily takes whole dates, so search from a day early. The filter below applies the exact limit.
+    start_date = (oldest - timedelta(days=1)).date().isoformat() if oldest else None
     per_search = []
     for planned in plan_recent_searches(topic, topic.searches or r.searches_per_topic):
         response = tavily.search(
-            planned.query, topic=planned.topic, time_range=planned.time_range,
+            planned.query, topic=planned.topic, time_range=planned.time_range, start_date=start_date,
             max_results=r.results_per_query, search_depth=config.tavily.search_depth,
             exclude_domains=topic.blocked_domains or None,
             include_domains=topic.preferred_domains if topic.preferred_domains_mode != "off" else None,
@@ -105,10 +108,11 @@ def research_topic(
         stats.search_credits += response.credits_used
         per_search.append(response.results)
 
-    # 3. Filter in code (repeats, blocked sites, exclusions) before Claude.
+    # 3. Filter in code (repeats, blocked sites, exclusions, age) before Claude.
     candidates = select_candidates(
         interleave(per_search), topic,
         already_reported=db.reported_urls(topic.slug), limit=topic.max_sources or r.max_sources,
+        oldest=oldest,
     )
     if not candidates:
         log.info("No new candidates for %s", topic.slug)

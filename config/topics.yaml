@@ -9,6 +9,8 @@
 # max_findings       daily report size (fewer are posted if not enough qualify)
 # min_score          total score (0-100) a finding needs to be posted
 # time_range         search window: day, week (default) or month
+# max_article_age_hours  optional: never report articles older than this, or with no date.
+#                    Without it, time_range only guides the search and older news can appear
 # search_topic       Tavily index: news (default) or general (also finds council/event pages)
 # searches           optional: Tavily searches per run for this topic (default 3, max 5)
 # max_sources        optional: sources fetched and sent to Claude (default 12)
@@ -244,7 +246,10 @@ topics:
       Not: daily snowfall or snow-depth figures and forecasts (reported
       separately), travel guides, accommodation or tour advertising, resort
       reviews, property listings, and Cortina d'Ampezzo in Italy.
-    time_range: week
+    time_range: day
+    # About a day. Not 24, because some sites give a date with no time, which counts as
+    # midnight: yesterday afternoon's news looks up to 35 hours old by the morning run.
+    max_article_age_hours: 36
     search_topic: general
     searches: 1
     max_sources: 6

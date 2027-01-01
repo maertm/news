@@ -74,6 +74,7 @@ class TavilyClient:
         *,
         topic: Topic = "news",
         time_range: TimeRange | None = "week",
+        start_date: str | None = None,
         max_results: int = 5,
         search_depth: SearchDepth = "basic",
         include_domains: list[str] | None = None,
@@ -88,7 +89,10 @@ class TavilyClient:
             "max_results": max_results,
             "include_usage": True,
         }
-        if time_range:
+        if start_date:   # YYYY-MM-DD, used in place of time_range
+            body["start_date"] = start_date
+            body["filter_by_published_date"] = True   # otherwise undated pages are returned too
+        elif time_range:
             body["time_range"] = time_range
         if topic != "news":
             # The news index returns dates automatically; the others only on request.

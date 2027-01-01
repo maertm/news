@@ -13,7 +13,7 @@ A personal agent that searches the web for news on chosen topics, has Claude pic
 ## How it works
 
 1. **Search:** runs each topic's searches on Tavily.
-2. **Filter:** drops blocked sites, excluded words and anything already reported.
+2. **Filter:** drops blocked sites, excluded words and anything already reported. Hakuba Snow also drops articles more than 36 hours old (`max_article_age_hours`).
 3. **Read:** gets each article's text with Trafilatura, or Agent-Reach if that fails. Paywalled or unreadable pages use the publisher's summary or the search snippet.
 4. **Analyse:** one Claude call per topic groups the articles into stories and scores them. Claude has no tools and treats web pages as untrusted.
 5. **Rank:** adds how recent each story is and how many publishers cover it, then keeps the best.

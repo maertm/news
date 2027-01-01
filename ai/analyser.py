@@ -54,11 +54,16 @@ def analyse_topic(
         }
         for s in sources
     ]
+    if topic.max_article_age_hours:
+        window = (f"published in the last {topic.max_article_age_hours} hours, favouring the most recent. "
+                  "Leave out developments first reported before then, even if a newer article repeats them.")
+    else:
+        window = f"published in the last {window_days} day(s), favouring the most recent."
     prompt = (
         f"Topic: {topic.name}\n"
         f"What counts: {topic.description.strip()}\n"
         f"Today (UTC): {now.date().isoformat()}\n"
-        f"Time window: published in the last {window_days} day(s), favouring the most recent.\n"
+        f"Time window: {window}\n"
         f"Identify up to {topic.max_findings + 3} distinct developments from the sources on standard input, "
         "most important first."
     )

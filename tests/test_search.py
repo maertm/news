@@ -53,6 +53,20 @@ def test_credits_fall_back_to_depth_when_usage_missing():
         assert tavily.search("q", search_depth="advanced").credits_used == 2
 
 
+def test_start_date_replaces_time_range_and_drops_undated_pages():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"query": "q", "results": []})
+
+    with client_with(handler) as tavily:
+        tavily.search("q", topic="general", time_range="day", start_date="2026-12-19")
+    assert seen["body"]["start_date"] == "2026-12-19"
+    assert seen["body"]["filter_by_published_date"] is True
+    assert "time_range" not in seen["body"]
+
+
 def test_http_error_does_not_leak_key():
     def handler(request):
         return httpx.Response(401, json={"detail": {"error": "Unauthorized"}})

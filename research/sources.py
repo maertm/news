@@ -63,17 +63,21 @@ def select_candidates(
     *,
     already_reported: set[str],
     limit: int,
+    oldest: datetime | None = None,
 ) -> list[Source]:
     """Drop repeats, blocked sites and clearly irrelevant items; keep the first `limit`.
+    With `oldest`, also drop anything published before it or with no date.
     Input order is preserved: pass results already in priority order (see `interleave`)."""
     seen: set[str] = set()
     kept: list[SearchResult] = []
-    dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "off-topic": 0, "empty": 0}
+    dropped = {"duplicate": 0, "reported": 0, "blocked": 0, "excluded": 0, "off-topic": 0, "empty": 0,
+               "too old": 0, "undated": 0}
     exclusions = [e.lower() for e in topic.exclusions]
     required = [_plain(t) for t in topic.require_any]
 
     for r in results:
         norm = normalise_url(r.url)
+        published = parse_date(r.published_date)
         text = f"{r.title} {r.content}".lower()
         if not r.title.strip() and not r.content.strip():
             dropped["empty"] += 1
@@ -87,6 +91,10 @@ def select_candidates(
             dropped["excluded"] += 1
         elif required and not any(t in _plain(f"{text} {r.url}") for t in required):
             dropped["off-topic"] += 1
+        elif oldest and published is None:
+            dropped["undated"] += 1
+        elif oldest and published < oldest:
+            dropped["too old"] += 1
         else:
             kept.append(r)
         seen.add(norm)

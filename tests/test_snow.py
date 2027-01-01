@@ -8,7 +8,7 @@ from ai.claude_cli import ClaudeError
 from notify import discord_webhook
 from notify.discord_webhook import DiscordError, build_report, rate_text, render_markdown, snow_text, text_length
 from research.exchange import ExchangeRate, fetch_exchange_rate
-from research.search import TavilyError
+from research.search import SearchResponse, SearchResult, TavilyError
 from research.snow import RESORTS, SnowError, fetch_snow_report, parse_resort, parse_station, yesterday_in_japan
 from storage.database import Database
 from tests.test_delivery import URL, config, finding, texts
@@ -346,6 +346,43 @@ def test_hakuba_topic_is_light():
     topic = next(t for t in load_topics() if t.slug == "hakuba-snow")
     assert topic.enabled and topic.snow_report == "hakuba" and topic.light_analysis
     assert topic.searches == 1 and len(topic.search_queries) == 1
+
+
+def test_hakuba_search_and_prompt_use_the_age_limit(monkeypatch):
+    topic = next(t for t in load_topics() if t.slug == "hakuba-snow")
+    now = datetime(2027, 1, 2, 1, 17, tzinfo=timezone.utc)      # the scheduled time
+    searches, prompts = [], []
+
+    def result(name, published):
+        return SearchResult(title=f"Hakuba {name}", url=f"https://news.example/{name}", published_date=published)
+
+    class FakeTavily:
+        def search(self, query, **kwargs):
+            searches.append(kwargs)
+            return SearchResponse(query=query, results=[
+                result("yesterday", "2026-12-31T15:00:00Z"),    # 1 January in Japan, date only
+                result("older", "2026-12-30T15:00:00Z"),
+                result("undated", None),
+            ])
+
+    class FakeClaude:
+        calls_made = 0
+
+        def call(self, *, prompt, input_text, **kwargs):
+            prompts.append((prompt, input_text))
+            raise ClaudeError("stop here")
+
+    class FakeDB:
+        def reported_urls(self, slug): return set()
+
+    monkeypatch.setattr(pipeline, "extract_sources", lambda candidates, *a, **k: candidates)
+    with pytest.raises(ClaudeError):
+        pipeline.research_topic(topic, config=config(), db=FakeDB(), tavily=FakeTavily(), claude=FakeClaude(),
+                                agent_reach=None, stats=pipeline.RunStats(), now=now)
+    assert searches[0]["start_date"] == "2026-12-30"
+    (prompt, sources), = prompts
+    assert "last 36 hours" in prompt
+    assert "Hakuba yesterday" in sources and "older" not in sources and "undated" not in sources
 
 
 @pytest.mark.parametrize("light, model", [(True, "h"), (False, "s")])
